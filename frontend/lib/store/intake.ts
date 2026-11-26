@@ -112,7 +112,7 @@ function finishError(businessId: string, seq: number, err: unknown): void {
   if (err.status === 0) {
     setRecord(businessId, {
       phase: "error",
-      message: "Lost contact with the server — nothing was saved. Retry to reconcile.",
+      message: "Lost contact with the server. The outcome of this request is unknown.",
       errorCode: err.code,
     });
     return;

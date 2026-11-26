@@ -84,6 +84,7 @@ function CapabilityPill({ capability }: { capability: ApiIntegrationCapability }
     >
       {write ? <Lock className="h-3 w-3" aria-hidden /> : <ShieldCheck className="h-3 w-3" aria-hidden />}
       {capability.title}
+      <span className="text-fg-muted">· {write ? "Approval required" : "Read"}</span>
     </span>
   );
 }
@@ -203,10 +204,10 @@ function ProviderCard({
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <PrimaryButton
+        {canConnectRead && <PrimaryButton
           size="sm"
           loading={working && pendingWrites === reconnectWrites}
-          disabled={!canConnectRead || working}
+          disabled={working}
           onClick={() => void start(reconnectWrites)}
         >
           {reconnectWrites
@@ -214,7 +215,7 @@ function ProviderCard({
             : hasReadConnection
               ? "Reconnect read-only"
               : "Connect read-only"}
-        </PrimaryButton>
+        </PrimaryButton>}
         {canConnectWrite && (
           <GhostButton size="sm" loading={working && pendingWrites} disabled={working} onClick={() => void start(true)}>
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
@@ -577,9 +578,6 @@ function DemoIntegrationsView() {
               ))}
             </div>
             <div className="mt-4 flex items-center gap-2">
-              <PrimaryButton size="sm" disabled title="Live integration — requires a configured backend and a signed-in business.">
-                Connect
-              </PrimaryButton>
               <span className="text-[11.5px] text-ink-400 dark:text-slate-500">
                 Available after sign-in on a configured server
               </span>

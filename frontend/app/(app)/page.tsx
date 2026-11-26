@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { useUI } from "@/lib/store/app";
 import {
   useActivity,
@@ -36,11 +36,51 @@ import { LiveSyncStatus } from "@/components/system/LiveSyncStatus";
 import { combineRefreshReports, hasActiveWork } from "@/lib/live/live-refresh";
 import { useLiveRefresh } from "@/lib/live/use-live-refresh";
 
+type DashboardSections = Record<
+  "hero" | "overview" | "operations" | "departments" | "assistant" | "health" | "quick" | "activity" | "workflow",
+  ReactNode
+>;
+
+function DashboardLayout({
+  hero,
+  overview,
+  operations,
+  departments,
+  assistant,
+  health,
+  quick,
+  activity,
+  workflow,
+  reveal = false,
+}: DashboardSections & { reveal?: boolean }) {
+  return (
+    <div className={reveal ? "dashboard-layout dashboard-reveal" : "dashboard-layout"}>
+      <div className="dashboard-main">
+        {hero}
+        {overview}
+        <div className="dashboard-operations">
+          {operations}
+          {departments}
+        </div>
+        {quick}
+      </div>
+      <aside aria-label="Workspace tools" className="dashboard-rail">
+        {assistant}
+        {health}
+        {activity}
+      </aside>
+      <div id="agent-workflow" className="min-w-0 scroll-mt-4">
+        {workflow}
+      </div>
+    </div>
+  );
+}
+
 function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-4" role="status" aria-label="Loading dashboard">
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <Card className="relative overflow-hidden p-6">
+      <div className="dashboard-skeleton-grid">
+        <Card className="dashboard-hero-skeleton p-6">
           <Skeleton className="h-4 w-40" />
           <Skeleton className="mt-6 h-12 w-2/3" />
           <Skeleton className="mt-3 h-5 w-1/2" />
@@ -96,10 +136,6 @@ function DemoHomePage() {
   const setCommandOpen = useUI((s) => s.setCommandOpen);
 
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0] ?? null;
-  const hired = agents.filter((agent) => agent.hired);
-  const activeAgents = hired.filter((agent) =>
-    ["working", "thinking", "reviewing"].includes(agent.status),
-  );
   const pending = approvals.filter((approval) => approval.status === "pending");
   const openTasks = tasks.filter((task) =>
     ["working", "waiting_dependency", "waiting_assets", "waiting_approval"].includes(task.status),
@@ -113,27 +149,31 @@ function DemoHomePage() {
       }
     : null;
 
-  const systemLabel =
-    pending.length > 0
-      ? `${pending.length} approval${pending.length === 1 ? "" : "s"} waiting`
-      : "Demo · systems normal";
-  const systemTone = pending.length > 0 ? "warning" : "brand";
-
   return (
     <>
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <DashboardHero
-          mode="demo"
-          greetingName={business.ownerName}
-          businessName={business.name}
-          systemLabel={systemLabel}
-          systemTone={systemTone}
-          activeAgents={activeAgents.length}
-          pendingApprovals={pending.length}
-          onOpenCommand={() => setCommandOpen(true)}
-        />
-        <div className="flex flex-col gap-3">
-          <CommandPanel mode="demo" onOpen={() => setCommandOpen(true)} />
+      <DashboardLayout
+        hero={<DashboardHero key={business.id} business={business} agents={agents}
+          mode="demo" project={activeProject} />}
+        overview={
+          <SystemOverview
+            agents={agents}
+            tasks={tasks}
+            approvals={approvals}
+            spend={spend}
+          />
+        }
+        operations={
+          <OperationsPanel
+            mode="demo"
+            tasks={tasks}
+            agents={agents}
+            approvals={approvals}
+            projects={projects}
+          />
+        }
+        departments={<DepartmentsPanel agents={agents} />}
+        assistant={<CommandPanel mode="demo" onOpen={() => setCommandOpen(true)} />}
+        health={
           <HealthPanel
             mode="demo"
             pendingApprovals={pending.length}
@@ -142,42 +182,19 @@ function DemoHomePage() {
             healthScore={business.healthScore}
             lastActivity={events[0]?.at}
           />
-        </div>
-      </div>
-
-      <SystemOverview
-        mode="demo"
-        agents={agents}
-        tasks={tasks}
-        approvals={approvals}
-        spend={spend}
+        }
+        quick={<QuickActions />}
+        activity={<RecentActivity events={events} />}
+        workflow={
+          <AgentWorkflow
+            mode="demo"
+            project={activeProject}
+            tasks={tasks}
+            agents={agents}
+            approvals={approvals}
+          />
+        }
       />
-
-      <div id="agent-workflow" className="scroll-mt-4">
-        <AgentWorkflow
-          mode="demo"
-          project={activeProject}
-          tasks={tasks}
-          agents={agents}
-          approvals={approvals}
-        />
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
-        <OperationsPanel
-          mode="demo"
-          tasks={tasks}
-          agents={agents}
-          approvals={approvals}
-          projects={projects}
-        />
-        <DepartmentsPanel agents={agents} />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <QuickActions />
-        <RecentActivity events={events} />
-      </div>
     </>
   );
 }
@@ -278,26 +295,20 @@ function LiveDashboard({ businessId }: { businessId: string }) {
     );
   }
 
-  if (!business) return <DashboardSkeleton />;
+  if (!business || business.id !== businessId) return <DashboardSkeleton />;
 
-  const hired = agents.filter((agent) => agent.hired);
-  const activeAgents = hired.filter((agent) =>
-    ["working", "thinking", "reviewing"].includes(agent.status),
-  );
   const activeProject =
     projects.find((project) => project.status === "in_progress") ?? projects[0] ?? null;
   const pending = approvals.filter((approval) => approval.status === "pending");
   const openTasks = tasks.filter((task) =>
     ["working", "waiting_dependency", "waiting_assets", "waiting_approval"].includes(task.status),
   );
-  const budget = projects.reduce((total, project) => total + project.aiBudget, 0);
   const spendAmount = spendSummary.confirmedCost + spendSummary.estimatedCost;
   const spend =
     spendStatus === "ready"
       ? {
           amount: spendAmount,
-          note: budget > 0 ? `of $${budget.toFixed(2)} project budget` : "Server-reported usage",
-          budget: budget > 0 ? budget : undefined,
+          note: spendSummary.estimatedCost > 0 ? "Confirmed and estimated usage" : "Confirmed usage",
           unknownCount: spendSummary.unknownCount,
         }
       : null;
@@ -311,29 +322,39 @@ function LiveDashboard({ businessId }: { businessId: string }) {
     approvalsStatus === "error" ||
     activityStatus === "error" ||
     spendStatus === "error";
-  const systemLabel = degraded
-    ? "Degraded · a data source failed"
-    : pending.length > 0
-      ? `${pending.length} approval${pending.length === 1 ? "" : "s"} waiting`
-      : "Online · systems normal";
-  const systemTone = degraded ? "danger" : pending.length > 0 ? "warning" : "success";
-
   return (
     <>
       <LiveSyncStatus {...sync} className="mb-1" />
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <DashboardHero
-          mode="live"
-          greetingName={business.ownerName}
-          businessName={business.name}
-          systemLabel={systemLabel}
-          systemTone={systemTone}
-          activeAgents={activeAgents.length}
-          pendingApprovals={pending.length}
-          onOpenCommand={() => setCommandOpen(true)}
-        />
-        <div className="flex flex-col gap-3">
-          <CommandPanel mode="live" onOpen={() => setCommandOpen(true)} />
+      <DashboardLayout
+        reveal
+        hero={<DashboardHero key={business.id} business={business} agents={agents}
+          mode="live" project={activeProject} agentsState={agentsStatus} />}
+        overview={
+          <SystemOverview
+            agents={agents}
+            tasks={tasks}
+            approvals={approvals}
+            spend={spend}
+            agentsState={agentsStatus}
+            tasksState={tasksStatus}
+            approvalsState={approvalsStatus}
+            spendState={spendStatus}
+          />
+        }
+        operations={
+          <OperationsPanel
+            mode="live"
+            tasks={tasks}
+            agents={agents}
+            approvals={approvals}
+            projects={projects}
+            state={tasksStatus === "error" || agentsStatus === "error" ? "error" : tasksStatus}
+            error={tasksError ?? agentsError ?? spendError}
+          />
+        }
+        departments={<DepartmentsPanel agents={agents} state={agentsStatus} />}
+        assistant={<CommandPanel mode="live" degraded={degraded} onOpen={() => setCommandOpen(true)} />}
+        health={
           <HealthPanel
             mode="live"
             pendingApprovals={pending.length}
@@ -342,54 +363,29 @@ function LiveDashboard({ businessId }: { businessId: string }) {
             healthScore={business.healthScore}
             lastActivity={events[0]?.at}
             degraded={degraded}
+            tasksState={tasksStatus}
+            approvalsState={approvalsStatus}
           />
-        </div>
-      </div>
-
-      <SystemOverview
-        mode="live"
-        agents={agents}
-        tasks={tasks}
-        approvals={approvals}
-        spend={spend}
-        agentsState={agentsStatus}
-        tasksState={tasksStatus}
-        spendState={spendStatus}
+        }
+        quick={<QuickActions />}
+        activity={<RecentActivity events={events} state={activityStatus} error={activityError} />}
+        workflow={
+          <AgentWorkflow
+            mode="live"
+            project={activeProject}
+            tasks={tasks}
+            agents={agents}
+            approvals={approvals}
+          />
+        }
       />
-
-      <div id="agent-workflow" className="scroll-mt-4">
-        <AgentWorkflow
-          mode="live"
-          project={activeProject}
-          tasks={tasks}
-          agents={agents}
-          approvals={approvals}
-        />
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
-        <OperationsPanel
-          mode="live"
-          tasks={tasks}
-          agents={agents}
-          approvals={approvals}
-          projects={projects}
-          state={tasksStatus === "error" || agentsStatus === "error" ? "error" : tasksStatus}
-          error={tasksError ?? agentsError ?? spendError}
-        />
-        <DepartmentsPanel agents={agents} state={agentsStatus} />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <QuickActions />
-        <RecentActivity events={events} state={activityStatus} error={activityError} />
-      </div>
     </>
   );
 }
 
 export default function HomePage() {
-  const { status, currentBusinessId } = useSession();
+  const status = useSession((s) => s.status);
+  const currentBusinessId = useSession((s) => s.currentBusinessId);
   if (isLiveContext(status, currentBusinessId)) {
     return <LiveDashboard businessId={currentBusinessId} />;
   }

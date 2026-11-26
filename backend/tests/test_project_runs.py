@@ -58,11 +58,16 @@ async def test_run_foreign_keys_enforce_project_and_active_task_scope(session):
     await make_business(session, BIZ_OTHER)
     await make_project(session, "proj_2")
     await make_task(session, project_id="proj_2")
+    await make_task(session, "local_task", project_id="proj_1")
     await session.commit()
     for values in (
         {"business_id": BIZ_OTHER},
         {"business_id": BIZ, "active_task_id": "t_1", "active_task_generation": 1},
         {"business_id": BIZ, "active_task_generation": 1},
+        {
+            "business_id": BIZ, "active_task_id": "local_task", "active_task_generation": 1,
+            "second_task_id": "t_1", "second_task_generation": 1,
+        },
     ):
         with pytest.raises(IntegrityError):
             async with session.begin():
@@ -81,6 +86,7 @@ async def test_run_foreign_keys_enforce_project_and_active_task_scope(session):
 async def test_explicit_start_duplicate_and_versioned_controls(session, api_client):
     headers = await _seed(session, api_client)
     idle = (await api_client.get(RUN)).json()
+    assert idle["activeAttempts"] == [] and idle["activeTaskId"] is None
     assert (idle["state"], idle["version"], idle["schedulingMode"]) == ("idle", 0, "manual")
     assert await _count_runs(session) == 0
 

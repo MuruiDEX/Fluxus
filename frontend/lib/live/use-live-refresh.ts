@@ -50,7 +50,7 @@ export function useLiveRefresh(
   useEffect(() => {
     activeRef.current = active;
     if (active) wakeRef.current?.();
-  });
+  }, [active]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -59,6 +59,7 @@ export function useLiveRefresh(
     let failures = 0;
     let tick = 0;
     let inFlight = false;
+    let wakePending = false;
 
     function schedule(ms: number) {
       if (cancelled) return;
@@ -107,11 +108,16 @@ export function useLiveRefresh(
               ? null
               : s.error,
       }));
-      schedule(liveIntervalMs(activeRef.current, failures));
+      schedule(wakePending ? 0 : liveIntervalMs(activeRef.current, failures));
+      wakePending = false;
     }
 
     function wake(): void {
       if (cancelled) return;
+      if (inFlight) {
+        wakePending = true;
+        return;
+      }
       if (timer) {
         clearTimeout(timer);
         timer = null;

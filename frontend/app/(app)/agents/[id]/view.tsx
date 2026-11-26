@@ -9,6 +9,7 @@ import { useSession } from "@/lib/store/auth";
 import { isLiveContext, useLiveAgent, useLiveProjects, useLiveTasks } from "@/lib/store/live";
 import { useAgents, useProjects } from "@/lib/store/app";
 import type { Agent, Task } from "@/lib/domain/types";
+import { ResolvedCapabilities } from "@/components/system/ResolvedCapabilities";
 
 function AgentProfile({ agent, mine }: { agent: Agent; mine: Task[] }) {
   return (
@@ -47,11 +48,15 @@ function AgentProfile({ agent, mine }: { agent: Agent; mine: Task[] }) {
             <p className="rounded-lg bg-red-50 p-2 dark:bg-red-500/10"><span className="font-bold">NO:</span> {agent.permissions.denied.join(", ")}</p>
           </div>
           <h3 className="mb-1.5 mt-4 text-[13px] font-bold">Tools</h3>
+          <p className="mb-2 text-caption text-fg-muted">
+            Tools listed on this agent profile. External actions use the business connection and its approval policy.
+          </p>
           <div className="flex flex-wrap gap-1.5">
             {agent.tools.map((t) => (
               <span key={t} className="rounded-full border border-mist-200 px-2 py-0.5 text-[12px] dark:border-white/10">{t}</span>
             ))}
           </div>
+          <GhostLink href="/integrations" className="mt-2 self-start">View integration permissions</GhostLink>
         </Card>
         <div className="flex flex-col gap-3">
           <Card className="p-4">
@@ -120,26 +125,29 @@ function DemoAgentDetail({ id }: { id: string }) {
 }
 
 function LiveAgentDetail({ businessId, agentId }: { businessId: string; agentId: string }) {
-  const { status, agent, notFound, error, load, reset } = useLiveAgent();
-  const projectsSlice = useLiveProjects();
-  const tasksSlice = useLiveTasks();
+  const { key, status, agent, notFound, error, load, reset } = useLiveAgent();
+  const tasks = useLiveTasks((state) => state.tasks);
+  const tasksKey = useLiveTasks((state) => state.key);
 
   useEffect(() => {
+    let cancelled = false;
     void load(businessId, agentId);
     void (async () => {
-      await projectsSlice.load(businessId);
-      const ids = useLiveProjects.getState().projects.map((p) => p.id);
-      await tasksSlice.loadAll(businessId, ids);
+      await useLiveProjects.getState().load(businessId);
+      const projectSource = useLiveProjects.getState();
+      if (cancelled || projectSource.businessId !== businessId || projectSource.status !== "ready") return;
+      const ids = projectSource.projects.map((p) => p.id);
+      if (ids.length > 0) await useLiveTasks.getState().loadAll(businessId, ids);
     })();
     return () => {
+      cancelled = true;
       reset();
-      projectsSlice.reset();
-      tasksSlice.reset();
+      useLiveProjects.getState().reset();
+      useLiveTasks.getState().reset();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessId, agentId]);
+  }, [businessId, agentId, load, reset]);
 
-  if (status === "loading" || status === "idle") {
+  if (key !== `${businessId}/${agentId}` || status === "loading" || status === "idle") {
     return (
       <>
         <PageHeader title="Agent" sub="Loading from server…" badge={<LiveBadge />} />
@@ -178,10 +186,13 @@ function LiveAgentDetail({ businessId, agentId }: { businessId: string; agentId:
     );
   }
 
-  const mine = tasksSlice.tasks.filter((t) => t.ownerAgentId === agent.id);
+  const mine = tasksKey === `${businessId}/*`
+    ? tasks.filter((t) => t.ownerAgentId === agent.id)
+    : [];
   return (
     <>
       <AgentProfile agent={agent} mine={mine} />
+      <ResolvedCapabilities key={JSON.stringify([businessId, agentId])} businessId={businessId} agentId={agentId} />
       <Card className="mt-3 p-4">
         <p className="text-[13px] font-bold">Team status</p>
         <p className="mt-0.5 text-[12px] text-ink-500">

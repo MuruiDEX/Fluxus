@@ -84,6 +84,9 @@ class CapabilityResult:
     approval_id: str | None = None
     task_id: str | None = None
     request_id: str = ""
+    # Handler-verified refs for server observability. Never included in wire().
+    observed_source_task_id: str | None = None
+    observed_recipient_agent_id: str | None = None
 
     def wire(self) -> dict[str, Any]:
         """Bounded, model-facing shape. Sensitive/internal keys never appear."""

@@ -8,7 +8,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.executions import _factory, _settings
-from app.api.v1.schemas import ProjectRunResponse, ResumeRunCommand, RetryRunCommand, RunCommand
+from app.api.v1.schemas import (
+    ActiveAttemptResponse,
+    ProjectRunResponse,
+    ResumeRunCommand,
+    RetryRunCommand,
+    RunCommand,
+)
 from app.core.auth import check_client_contract
 from app.core.identity import Identity, require_business
 from app.execution.executor import MAX_ATTEMPTS
@@ -27,6 +33,7 @@ from app.persistence.repositories.project_runs import (
     get_project_run,
     has_working_task,
     lock_project_admission,
+    read_run_snapshot,
     retry_blocker,
 )
 
@@ -53,6 +60,8 @@ async def _require_project(session: AsyncSession, business_id: str, project_id: 
 
 
 def _matches_active_fence(run: ProjectRun, task: Task) -> bool:
+    if run.second_task_id is not None:
+        return False  # An explicit retry requires the other branch to drain.
     return run.active_task_id is None or (
         run.active_task_id == task.id
         and (run.recovered_task_generation or run.active_task_generation)
@@ -62,14 +71,16 @@ def _matches_active_fence(run: ProjectRun, task: Task) -> bool:
 
 async def _view(
     session: AsyncSession,
-    run: ProjectRun | None,
+    business_id: str,
+    project_id: str,
     actor_id: str,
     role: str,
     contract: str,
-    *,
-    can_start: bool = False,
 ) -> ProjectRunResponse:
-    if run is None:
+    rows = await read_run_snapshot(session, business_id, project_id)
+    if not rows:
+        brief = await BriefRepository().get_for_project(session, business_id, project_id)
+        can_start = brief is not None and brief.status == "planned"
         return ProjectRunResponse(
             state="idle",
             version=0,
@@ -77,6 +88,7 @@ async def _view(
             allowed_actions=["start"] if can_start else [],
             contract=contract,
         )
+    run = rows[0][0]
     controls = role == "owner" or run.authorizing_user_id == actor_id
     allowed = list(_TRANSITIONS.get(run.state, {})) if controls else []
     retry_target = None
@@ -99,6 +111,13 @@ async def _view(
         reason_code=run.reason_code,
         blocker_id=run.blocker_id,
         active_task_id=run.active_task_id,
+        active_attempts=[
+            ActiveAttemptResponse(
+                task_id=task_id, agent_id=agent_id, generation=gen, status="working"
+            )
+            for _, task_id, agent_id, gen in rows
+            if task_id is not None
+        ],
         active_task_generation=run.active_task_generation,
         recovered_task_generation=run.recovered_task_generation,
         retry_task_id=run.retry_task_id,
@@ -153,19 +172,14 @@ async def _validate_plan(session: AsyncSession, business_id: str, project_id: st
 async def read_run(business_id: str, project_id: str, request: Request, identity: Actor):
     async with _factory(request)() as session:
         await _require_project(session, business_id, project_id)
-        run = await get_project_run(session, business_id, project_id)
-        can_start = False
-        if run is None:
-            brief = await BriefRepository().get_for_project(session, business_id, project_id)
-            can_start = brief is not None and brief.status == "planned"
         role = "owner" if business_id in identity.owner_business_ids else "member"
         return await _view(
             session,
-            run,
+            business_id,
+            project_id,
             identity.user_id,
             role,
             _settings(request).contract_version,
-            can_start=can_start,
         )
 
 
@@ -197,7 +211,7 @@ async def _command(
                     and run.version == 1
                     and previous_actor == actor_id
                 ):
-                    return await _view(session, run, actor_id, role, contract)
+                    return await _view(session, business_id, project_id, actor_id, role, contract)
                 raise _conflict("run_conflict", "This project already has a run.")
             if command.expected_version != 0:
                 raise _conflict("run_version_conflict", "The idle project has version 0.")
@@ -269,8 +283,8 @@ async def _command(
                 ),
             },
         )
-        await session.refresh(run)
-        return await _view(session, run, actor_id, role, contract)
+        await session.flush()
+        return await _view(session, business_id, project_id, actor_id, role, contract)
 
 
 @router.post(_PATH + "/start", response_model=ProjectRunResponse)
@@ -367,5 +381,7 @@ async def retry_run(
                 ),
             },
         )
-        await session.refresh(run)
-        return await _view(session, run, actor, role, _settings(request).contract_version)
+        await session.flush()
+        return await _view(
+            session, business_id, project_id, actor, role, _settings(request).contract_version
+        )

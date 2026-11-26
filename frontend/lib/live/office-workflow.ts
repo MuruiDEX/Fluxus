@@ -64,11 +64,13 @@ export interface LiveWorkflowActivitySource {
 
 export interface LiveWorkflowInput {
   readonly businessId: string;
+  readonly selectedProjectId?: string | null;
   readonly projects: LiveWorkflowProjectsSource;
   readonly tasks: LiveWorkflowTasksSource;
   readonly agents: LiveWorkflowAgentsSource;
   readonly approvals: LiveWorkflowApprovalsSource;
   readonly activity: LiveWorkflowActivitySource;
+  readonly activityScope?: "business" | "project";
 }
 
 export type LiveWorkflowResult =
@@ -161,7 +163,8 @@ export function buildLiveOfficeWorkflowModel(
     };
   }
 
-  const project = selectLiveOfficeProject(input.projects.projects);
+  const project = input.projects.projects.find((item) => item.id === input.selectedProjectId)
+    ?? selectLiveOfficeProject(input.projects.projects);
   if (!project) {
     return {
       status: "no_project",
@@ -216,7 +219,7 @@ export function buildLiveOfficeWorkflowModel(
   const activityAvailable =
     input.activity.status === "ready" &&
     input.activity.businessId === input.businessId &&
-    input.activity.projectId === null;
+    input.activity.projectId === (input.activityScope === "project" ? project.id : null);
 
   const base = buildWorkflowModel({
     project,
@@ -225,7 +228,7 @@ export function buildLiveOfficeWorkflowModel(
     approvals: approvalsAvailable ? input.approvals.approvals : [],
     events: activityAvailable ? input.activity.events : [],
     mode: "live",
-    activityScope: "business",
+    activityScope: input.activityScope ?? "business",
     approvalsCompleteness: approvalsLoading
       ? "loading"
       : approvalsAvailable

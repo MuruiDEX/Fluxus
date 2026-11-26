@@ -13,7 +13,7 @@ import { useSession } from "@/lib/store/auth";
 import { isLiveContext, useLiveApprovals } from "@/lib/store/live";
 import { runtimeMode } from "@/lib/runtime-config";
 import { BusinessSwitcher } from "./BusinessSwitcher";
-import { SidebarBrand, SidebarLinks } from "./Sidebar";
+import { SidebarBrand, SidebarLinks, WorkspaceFooter } from "./Sidebar";
 import { FluxusMark } from "./FluxusMark";
 import { Avatar, Badge } from "./badges";
 import { buttonClass, IconButton } from "./controls";
@@ -23,11 +23,14 @@ import { useModalSurface } from "@/lib/use-modal-surface";
 import { Tooltip } from "./Tooltip";
 
 export function TopBar() {
-  const { setCommandOpen } = useUI();
+  const setCommandOpen = useUI((s) => s.setCommandOpen);
   const { resolvedTheme, setTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerRef = useRef<HTMLDivElement | null>(null);
-  const { status, user, logout, currentBusinessId } = useSession();
+  const status = useSession((s) => s.status);
+  const user = useSession((s) => s.user);
+  const logout = useSession((s) => s.logout);
+  const currentBusinessId = useSession((s) => s.currentBusinessId);
   const demoPending = useApprovals(
     (s) => s.approvals.filter((approval) => approval.status === "pending").length,
   );
@@ -45,41 +48,38 @@ export function TopBar() {
         : "Demo operator";
   const router = useRouter();
 
-  const system =
-    status === "unreachable"
-      ? { label: "Backend unreachable", dot: "bg-danger-fg", tone: "text-danger-fg" }
-      : runtimeMode === "live" && status !== "authenticated"
-        ? { label: "Live · signed out", dot: "bg-warning-fg", tone: "text-warning-fg" }
-        : status === "authenticated"
-          ? { label: "Online · server data", dot: "bg-success-fg", tone: "text-success-fg" }
-          : { label: "Demo · simulated", dot: "bg-brand", tone: "text-brand" };
+  const live = runtimeMode === "live" || isLiveContext(status, currentBusinessId);
+  const system = !live
+    ? { label: "Demo · simulated", dot: "bg-brand", tone: "text-brand" }
+    : {
+        unknown: { label: "Checking session", dot: "bg-brand", tone: "text-fg-muted" },
+        unreachable: { label: "Backend unreachable", dot: "bg-danger-fg", tone: "text-danger-fg" },
+        anonymous: { label: "Live · signed out", dot: "bg-warning-fg", tone: "text-warning-fg" },
+        authenticated: { label: "Live session", dot: "bg-success-fg", tone: "text-success-fg" },
+      }[status];
 
   useModalSurface(drawerRef, menuOpen, { onEscape: () => setMenuOpen(false) });
 
   return (
     <>
-      <header className="relative flex h-(--flux-topbar-h) shrink-0 items-center gap-2 border-b border-line/70 bg-surface/70 px-3 backdrop-blur-2xl sm:gap-3 sm:px-4 lg:px-6">
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-brand/25 to-transparent"
-        />
+      <header className="flux-toolbar flex h-(--flux-topbar-h) shrink-0 items-center gap-2 px-3 sm:gap-3 sm:px-4 lg:px-7">
         <IconButton
           variant="outline"
           label="Open navigation"
           aria-expanded={menuOpen}
-          aria-controls="mobile-navigation"
+          aria-controls={menuOpen ? "mobile-navigation" : undefined}
           onClick={() => setMenuOpen(true)}
           className="shrink-0 lg:hidden"
         >
           <Menu className="h-4 w-4" />
         </IconButton>
-        <Link href="/" aria-label="Fluxus home" className="shrink-0 lg:hidden">
+        <Link href="/" aria-label="Fluxus home" className="hidden shrink-0 min-[370px]:inline-flex lg:hidden">
           <FluxusMark size={28} />
         </Link>
         <button
           type="button"
           onClick={() => setCommandOpen(true)}
-          className="group flex h-10 min-w-0 max-w-lg flex-1 items-center gap-2 rounded-full border border-line/80 bg-surface/60 px-3.5 text-body-sm text-fg-muted shadow-card backdrop-blur transition-colors hover:border-brand/35 hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          className="group flex h-10 min-w-9 max-w-lg flex-1 items-center gap-2 overflow-hidden rounded-full border border-line/80 bg-surface px-2.5 text-body-sm text-fg-muted transition-colors hover:border-brand/35 hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus sm:px-3"
         >
           <Search className="h-4 w-4 shrink-0 transition-colors group-hover:text-brand" />
           <span className="flex-1 truncate text-left">Search Fluxus…</span>
@@ -88,7 +88,7 @@ export function TopBar() {
           </kbd>
         </button>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <span className="hidden items-center gap-2 rounded-full border border-line/70 bg-surface/60 px-3 py-1.5 text-caption font-medium shadow-card backdrop-blur md:inline-flex">
+          <span className="hidden items-center gap-2 rounded-full border border-line/70 bg-surface px-3 py-1.5 text-caption font-medium md:inline-flex">
             <span
               aria-hidden="true"
               className={cn("h-1.5 w-1.5 rounded-full shadow-[0_0_8px_currentColor]", system.dot)}
@@ -134,7 +134,7 @@ export function TopBar() {
             <Link
               href="/settings"
               aria-label="Account settings"
-              className="rounded-full transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              className="hidden rounded-full transition-opacity sm:inline-flex hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
               <Avatar name={displayName} hue={217} />
             </Link>
@@ -185,7 +185,7 @@ export function TopBar() {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="flex h-full w-[276px] flex-col gap-4 overflow-y-auto overscroll-contain border-r border-line bg-surface px-3 pb-4 pt-3"
+            className="flux-sidebar flex h-full w-[min(276px,90vw)] flex-col gap-4 overflow-y-auto overscroll-contain border-r border-line px-3 pb-4 pt-3"
           >
             <div className="flex items-center justify-between gap-2">
               <SidebarBrand />
@@ -199,8 +199,9 @@ export function TopBar() {
               </IconButton>
             </div>
             <div className="flux-hairline h-px w-full" />
-            <div onClick={() => setMenuOpen(false)}>
-              <SidebarLinks />
+            <SidebarLinks onNavigate={() => setMenuOpen(false)} />
+            <div className="mt-auto">
+              <WorkspaceFooter onNavigate={() => setMenuOpen(false)} />
             </div>
           </motion.div>
         </motion.div>

@@ -194,8 +194,9 @@ async def test_worker_concurrency_and_duplicate_discovery(
         return await complete(request)
 
     monkeypatch.setattr(provider, "complete", hold)
+    serial = SETTINGS.model_copy(update={"max_active_tasks_per_project": 1})
     worker = asyncio.create_task(
-        serve(factory, SETTINGS, stopping, provider_factory=lambda _: provider)
+        serve(factory, serial, stopping, provider_factory=lambda _: provider)
     )
     try:
         await asyncio.wait_for(entered.wait(), 10)
@@ -203,7 +204,7 @@ async def test_worker_concurrency_and_duplicate_discovery(
         two = await _read(factory, "proj_2")
         assert one.active_task_id == "t_1" and two.active_task_id == "t_other"
         await _due(factory)
-        assert await _tick(factory, provider)
+        assert await scheduler.run_once(factory, serial, lambda _: provider, stopping)
         assert arrivals == 2
         stopping.set()
     finally:

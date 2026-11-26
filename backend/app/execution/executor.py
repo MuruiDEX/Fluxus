@@ -31,7 +31,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.capabilities import (
@@ -47,6 +47,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.execution import prompts
 from app.execution.heartbeat import LeaseHeartbeat
+from app.execution.observability import ExecutionJournal
 from app.execution.prompts import (
     MAX_ENVELOPE_CHARS,
     build_envelope,
@@ -338,9 +339,25 @@ async def _authorize_worker_claim(
         or run.id != worker.run_id
         or run.state != "running"
         or run.version != worker.version
-        or run.active_task_id is not None
     ):
         raise _WorkerRefused("run_candidate_stale")
+    active = run.active_attempts()
+    limit = (request.settings or get_settings()).max_active_tasks_per_project
+    if request.task_id in active or len(active) >= limit:
+        raise _WorkerRefused("run_candidate_stale")
+    for sibling_id, generation in active.items():
+        live = select(Task.id).where(
+            Task.business_id == business_id,
+            Task.project_id == project_id,
+            Task.id == sibling_id,
+            Task.execution_generation == generation,
+            Task.status == TaskStatus.WORKING,
+            Task.lease_owner.is_not(None),
+            Task.lease_expires_at > func.clock_timestamp(),
+            Task.lease_expires_at <= Task.lease_deadline_at,
+        )
+        if not await session.scalar(select(live.exists())):
+            raise _WorkerRefused("run_candidate_stale")
     if not await MembershipRepository().lock_role(session, run.authorizing_user_id, business_id):
         raise _WorkerRefused("access_revoked")
     agent = await session.scalar(
@@ -373,7 +390,10 @@ async def _authorize_worker_claim(
             raise _WorkerRefused(blocker)
     elif task.attempts != 0 or task.execution_generation != 0:
         raise _WorkerRefused("retry_requires_attention")
-    if await unresolved_task_hold(session, business_id, project_id, task_id=task.id) is not None:
+    unresolved = await unresolved_task_hold(
+        session, business_id, project_id, active_attempts=active
+    )
+    if unresolved is not None:
         raise _WorkerRefused("ambiguous_execution")
     deps = await _dependencies_completed(session, business_id, task.id, project_id=project_id)
     if deps is not True:
@@ -643,22 +663,29 @@ async def execute_task(
         # this is a loud error, not a nested transaction. Commit or roll back
         # caller state first.
         raise RuntimeError("execute_task requires a session without an open transaction")
+    journal = ExecutionJournal(request.business_id, request.project_id, request.task_id)
+    cancelled = False
     try:
-        return await _execute_inner(session, provider, request)
+        return await _execute_inner(session, provider, request, journal)
+    except asyncio.CancelledError:
+        cancelled = True
+        raise
     finally:
-        # Leave the session without an open transaction: all writes above
-        # committed explicitly; only trailing reads may linger. Best-effort:
-        # never mask the real outcome (or cancellation) with cleanup noise.
+        # All execution writes already committed or rolled back. Only
+        # trailing reads may linger. Never mask the actual outcome.
         try:
             await session.rollback()
         except asyncio.CancelledError:
             raise
         except Exception:
             pass
+        if not cancelled:
+            await journal.persist()
 
 
 async def _execute_inner(
-    session: AsyncSession, provider: LlmProvider, request: ExecutionRequest
+    session: AsyncSession, provider: LlmProvider, request: ExecutionRequest,
+    journal: ExecutionJournal,
 ) -> ExecutionResult:
     business_id, project_id, task_id = request.business_id, request.project_id, request.task_id
     settings = request.settings or get_settings()
@@ -933,8 +960,9 @@ async def _execute_inner(
                 if run is not None:
                     managed_retry = run.retry_task_id is not None
                     run.retry_task_id = run.retry_task_generation = None
-                    run.active_task_id = task_id
-                    run.active_task_generation = ownership.execution_generation
+                    run.admit_attempt(task_id, ownership.execution_generation)
+                    if len(run.active_attempts()) < settings.max_active_tasks_per_project:
+                        run.next_check_at = await session.scalar(select(func.clock_timestamp()))
                     authorizer_id = run.authorizing_user_id
                     await session.flush()
                     assert request.worker is not None
@@ -1007,6 +1035,7 @@ async def _execute_inner(
     )
     if ownership is None:  # defensive: `claimed` is only True with a returned row
         raise RuntimeError("claim succeeded without ownership data")
+    journal.claim(heartbeat_factory, agent_id, ownership.execution_generation)
     heartbeat = LeaseHeartbeat(
         session_factory=heartbeat_factory,
         ownership=ownership,
@@ -1016,6 +1045,7 @@ async def _execute_inner(
     capability_executor = (
         CapabilityExecutor(capability_specs, settings) if capability_enabled else None
     )
+    observed_tools = {spec.id for spec in capability_specs}
     capability_ctx = (
         CapabilityContext(
             session=session,
@@ -1058,7 +1088,23 @@ async def _execute_inner(
                         "idempotency_key": call_key,
                     }
                 )
-                response = await _complete_with_ownership(provider, step_request, heartbeat)
+                journal.add(
+                    "model_invocation", "started",
+                    call_index=step + 1, provider=provider_name, model=model_name,
+                )
+                try:
+                    response = await _complete_with_ownership(provider, step_request, heartbeat)
+                except Exception as exc:
+                    known_failure = isinstance(exc, LlmError) and not exc.ambiguous
+                    journal.add(
+                        "model_outcome", "failed" if known_failure else "unknown",
+                        call_index=step + 1, provider=provider_name, model=model_name,
+                    )
+                    raise
+                journal.add(
+                    "model_outcome", "succeeded",
+                    call_index=step + 1, provider=provider_name, model=model_name,
+                )
                 responses.append(response)
                 if capability_executor is None or capability_ctx is None:
                     break
@@ -1078,7 +1124,39 @@ async def _execute_inner(
                 for call in calls:
                     if heartbeat.ownership_lost:
                         raise _OwnershipLost
-                    result = await capability_executor.execute(capability_ctx, call)
+                    tool = call.capability if call.capability in observed_tools else None
+                    tool_index = (
+                        journal.add("tool_invocation", "started", tool_name=tool) if tool else None
+                    )
+                    try:
+                        result = await capability_executor.execute(capability_ctx, call)
+                    except Exception:
+                        if tool:
+                            journal.add(
+                                "tool_outcome", "unknown", call_index=tool_index, tool_name=tool,
+                            )
+                        raise
+                    if tool:
+                        tool_status = "succeeded" if result.ok else "failed"
+                        if result.ok and result.approval_id is not None:
+                            tool_status = "pending_approval"
+                        journal.add(
+                            "tool_outcome", tool_status,
+                            call_index=tool_index, tool_name=tool,
+                            approval_id=result.approval_id if result.ok else None,
+                        )
+                    if result.ok and tool == "task.delegate" and result.task_id:
+                        journal.add(
+                            "agent_handoff", "pending_approval",
+                            call_index=tool_index, tool_name=tool, related_task_id=result.task_id,
+                            recipient_agent_id=result.observed_recipient_agent_id,
+                            approval_id=result.approval_id,
+                        )
+                    if result.ok and tool == "task.result" and result.observed_source_task_id:
+                        journal.add(
+                            "result_retrieved", "retrieved", call_index=tool_index, tool_name=tool,
+                            related_task_id=result.observed_source_task_id,
+                        )
                     results.append(result)
                     capability_trace.append(
                         {

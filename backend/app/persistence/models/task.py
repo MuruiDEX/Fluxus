@@ -69,6 +69,10 @@ class Task(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
             "lease_expires_at",
             postgresql_where=text("status = 'working'"),
         ),
+        Index(
+            "ix_tasks_observation_blocked", "business_id", "project_id", "id",
+            postgresql_where=text("status IN ('waiting_approval', 'waiting_assets')"),
+        ),
     )
 
     business_id: Mapped[str] = mapped_column(

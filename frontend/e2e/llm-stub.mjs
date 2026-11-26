@@ -28,6 +28,10 @@
 import http from "node:http";
 
 const PORT = Number(process.argv[process.argv.indexOf("--port") + 1] || "8099");
+const autonomy = process.argv.includes("--autonomy");
+const calls = Object.create(null);
+const released = new Set();
+const waiting = new Map();
 
 function questions() {
   return {
@@ -166,6 +170,20 @@ function completion(content) {
 }
 
 const server = http.createServer((req, res) => {
+  if (autonomy && req.method === "GET" && req.url === "/autonomy/counts") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(calls));
+    return;
+  }
+  const release = autonomy && req.method === "POST" && req.url.match(/^\/autonomy\/release\/(\w+)$/);
+  if (release) {
+    const key = release[1];
+    released.add(key);
+    waiting.get(key)?.();
+    waiting.delete(key);
+    res.writeHead(204).end();
+    return;
+  }
   if (req.method === "GET" && req.url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ status: "ok" }));
@@ -197,10 +215,29 @@ const server = http.createServer((req, res) => {
     const messages = body.messages ?? [];
     const system = messages.find((m) => m.role === "system")?.content ?? "";
     const user = messages.filter((m) => m.role === "user").map((m) => m.content).join("\n") ?? "";
+    const marker = autonomy && user.match(/\[auto:(\w+)\]/)?.[1];
+    if (marker) {
+      calls[marker] = (calls[marker] ?? 0) + 1;
+      if (marker === "e1" && calls[marker] === 1) {
+        res.writeHead(422, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "deterministic refusal" }));
+        return;
+      }
+    }
     const answer = raw.includes("[e2e-invalid]") ? null : route(system, user);
     const content = answer === null ? "definitely not json {{{" : JSON.stringify(answer);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(completion(content)));
+    const reply = () => {
+      if (!res.destroyed) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(completion(content)));
+      }
+    };
+    if (marker && ["a1", "c1", "d1", "f1", "p1", "p2"].includes(marker) && !released.has(marker)) {
+      waiting.set(marker, reply);
+      res.on("close", () => {
+        if (waiting.get(marker) === reply) waiting.delete(marker);
+      });
+    } else reply();
   });
 });
 

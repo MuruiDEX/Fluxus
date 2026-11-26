@@ -290,6 +290,7 @@ describe("intake runner", () => {
     const rec = record();
     expect(rec.phase).toBe("error");
     expect(rec.errorCode).toBe("network_unreachable");
+    expect(rec.message).toContain("outcome of this request is unknown");
     expect(rec.brief).toBeNull();
   });
 

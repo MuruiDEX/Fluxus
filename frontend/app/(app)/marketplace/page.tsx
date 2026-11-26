@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, Search, Star } from "lucide-react";
+import { Bot, Check, GitBranch, Package, Plug, Search, Star, Wrench } from "lucide-react";
 import { Avatar, Badge } from "@/components/system/badges";
 import {
   Card,
@@ -22,26 +22,70 @@ import { cn } from "@/lib/cn";
 
 const tabs = MARKETPLACE_TABS;
 
+type CatalogSection = "all" | "employee" | "pack";
+
+function Ecosystem({ section, onChange }: { section: CatalogSection; onChange: (value: CatalogSection) => void }) {
+  return (
+    <section aria-label="Marketplace sections" className="flux-panel rounded-card p-3 sm:p-4">
+      <div role="group" aria-label="Catalog section" className="flex flex-wrap gap-1.5">
+        {([
+          ["all", "All listings"],
+          ["employee", "AI Agents"],
+          ["pack", "Plugins"],
+        ] as const).map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={section === value}
+            onClick={() => onChange(value)} className="office-tab px-3">
+            {value === "pack" && <Package aria-hidden="true" size={14} className="mr-1 inline" />}
+            {label}
+          </button>
+        ))}
+      </div>
+      {section === "pack" && <p className="mt-2 text-caption text-fg-muted">Browse installable agent packs. External account connections are managed under Integrations.</p>}
+      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <Link href="/integrations" className="rounded-control border border-line bg-surface p-2.5 text-caption hover:border-line-strong">
+          <span className="flex items-center gap-1.5 font-semibold text-brand"><Plug aria-hidden="true" size={15} /> Integrations</span>
+          <span className="mt-0.5 block text-fg-muted">Connections and permissions</span>
+        </Link>
+        <Link href="/automations" className="rounded-control border border-line bg-surface p-2.5 text-caption hover:border-line-strong">
+          <span className="flex items-center gap-1.5 font-semibold text-brand"><GitBranch aria-hidden="true" size={15} /> Automation Templates</span>
+          <span className="mt-0.5 block text-fg-muted">Planned · view preview</span>
+        </Link>
+        <div className="rounded-control border border-line bg-surface p-2.5 text-caption">
+          <p className="flex items-center gap-1.5 font-semibold text-fg"><Bot aria-hidden="true" size={15} /> Bots</p>
+          <p className="mt-0.5 text-fg-muted">Not yet available</p>
+        </div>
+        <div className="rounded-control border border-line bg-surface p-2.5 text-caption">
+          <p className="flex items-center gap-1.5 font-semibold text-fg"><Wrench aria-hidden="true" size={15} /> Business Tools</p>
+          <p className="mt-0.5 text-fg-muted">Not yet available</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function MarketplacePage() {
   const { status, currentBusinessId } = useSession();
   if (isLiveContext(status, currentBusinessId)) {
-    return <LiveMarketplaceView businessId={currentBusinessId} />;
+    return <LiveMarketplaceView key={currentBusinessId} businessId={currentBusinessId} />;
   }
   return <DemoMarketplaceView />;
 }
 
 function DemoMarketplaceView() {
-  const listings = useMarketplace((s) => s.listings);
+  const catalog = useMarketplace((s) => s.listings);
   const hiredSlugs = useMarketplace((s) => s.hiredSlugs);
   const installedSlugs = useMarketplace((s) => s.installedSlugs);
   const [tab, setTab] = useState<MarketplaceTab>("Recommended");
   const [q, setQ] = useState("");
+  const [section, setSection] = useState<CatalogSection>("all");
 
+  const listings = section === "all" ? catalog : catalog.filter((item) => item.category === section);
   const visible = selectListings(listings, tab, q);
 
   return (
     <>
-      <PageHeader title="Marketplace" sub="Hire AI employees and install capabilities. One bill, no API keys." />
+      <PageHeader title="Marketplace" sub="Explore simulated agents and packs, and discover LIVE integrations." />
+      <Ecosystem section={section} onChange={setSection} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex h-9 max-w-sm flex-1 items-center gap-2 rounded-[10px] border border-mist-200 bg-white px-3 dark:border-white/10 dark:bg-night-900">
           <Search className="h-4 w-4 text-ink-400" />
@@ -110,13 +154,13 @@ function DemoMarketplaceView() {
                           <Check className="h-4 w-4" /> {isPack ? "Installed" : "Hired"}
                         </span>
                       ) : (
-                        <button
+                        (isPack || l.category === "employee") ? <button
                           type="button"
                           onClick={() => (isPack ? installListing(l.slug) : hireListing(l.slug))}
                           className="h-8 rounded-lg bg-brand-500 px-3.5 text-[12.5px] font-semibold text-white transition-opacity hover:opacity-90"
                         >
                           {isPack ? "Install Pack" : "Hire"}
-                        </button>
+                        </button> : <Badge tone="neutral">Not yet available</Badge>
                       )}
                     </div>
                   </div>
@@ -131,26 +175,33 @@ function DemoMarketplaceView() {
 }
 
 function LiveMarketplaceView({ businessId }: { businessId: string }) {
-  const { status, listings, total, error, load, reset } = useLiveMarketplace();
+  const status = useLiveMarketplace((s) => s.businessId === businessId ? s.status : "idle");
+  const listings = useLiveMarketplace((s) => s.listings);
+  const total = useLiveMarketplace((s) => s.total);
+  const error = useLiveMarketplace((s) => s.error);
+  const load = useLiveMarketplace((s) => s.load);
+  const reset = useLiveMarketplace((s) => s.reset);
   const [q, setQ] = useState("");
+  const [section, setSection] = useState<CatalogSection>("all");
 
   useEffect(() => {
     void load(businessId);
     return () => reset();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessId]);
+  }, [businessId, load, reset]);
 
   const visible = listings.filter((l) =>
-    (l.name + l.role + l.blurb).toLowerCase().includes(q.toLowerCase()),
+    (section === "all" || l.category === section) &&
+    `${l.name} ${l.role} ${l.blurb}`.toLowerCase().includes(q.trim().toLowerCase()),
   );
 
   return (
     <>
       <PageHeader
         title="Marketplace"
-        sub="Hire AI employees from the server catalog. One bill, no API keys."
+        sub="Hire specialists and install agent packs from your workspace catalog."
         badge={<LiveBadge />}
       />
+      <Ecosystem section={section} onChange={setSection} />
       <div className="flex h-9 max-w-sm items-center gap-2 rounded-[10px] border border-mist-200 bg-white px-3 dark:border-white/10 dark:bg-night-900">
         <Search className="h-4 w-4 text-ink-400" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search AI employees…" className="w-full bg-transparent text-[13px] outline-none" />
@@ -179,7 +230,7 @@ function LiveMarketplaceView({ businessId }: { businessId: string }) {
         </Card>
       ) : (
         <>
-          <h2 className="text-[14px] font-bold">Available now ({total})</h2>
+          <h2 className="text-heading-sm font-semibold text-fg">{visible.length} shown · {total} in catalog</h2>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {visible.map((l) => (
               <Card key={l.slug} variant="interactive" className="flex flex-col gap-2 p-4">

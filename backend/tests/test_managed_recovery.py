@@ -161,6 +161,10 @@ async def test_retry_is_explicit_atomic_and_limited(session, api_client, test_en
     for generation in (1, 2):
         run = await _read(factory)
         assert run.state == "needs_attention" and run.reason_code == "task_failed"
+        view = (await api_client.get(RUN)).json()
+        assert view["activeTaskId"] is None
+        assert "retry" in view["allowedActions"]
+        assert (view["retryTargetTaskId"], view["retryTargetGeneration"]) == ("t_1", generation)
         resume = await _command(api_client, headers, "resume", run.version)
         assert resume.status_code == 409 and resume.json()["error"]["code"] == "retry_required"
         wrong = await _retry(api_client, headers, run.version, generation + 1)
@@ -178,6 +182,8 @@ async def test_retry_is_explicit_atomic_and_limited(session, api_client, test_en
     rejected = await _retry(api_client, headers, run.version, 3)
     assert rejected.status_code == 409
     assert rejected.json()["error"]["code"] == "retry_attempts_exhausted"
+    view = (await api_client.get(RUN)).json()
+    assert "retry" not in view["allowedActions"] and view["retryTargetGeneration"] is None
     assert len(provider.calls) == 3
     async with factory() as db:
         assert await db.scalar(select(func.count()).select_from(BudgetReservation)) == 3
@@ -194,6 +200,8 @@ async def test_explicit_reconciliation_then_retry_respects_gmail_history(
     await _start(api_client, headers)
     hold_id = await _expired(session)
     if external:
+        view = (await api_client.get(RUN)).json()
+        assert "retry" not in view["allowedActions"] and view["retryTargetTaskId"] is None
         await _make_connection(session)
         await make_approval(session, status="approved")
         session.add(

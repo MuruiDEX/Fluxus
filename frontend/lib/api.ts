@@ -818,6 +818,13 @@ export type ProjectRunState = "idle" | "running" | "waiting_approval" | "paused"
   | "needs_attention" | "completed" | "cancelled";
 export type ProjectRunAction = "start" | "pause" | "resume" | "cancel" | "retry";
 
+export interface ApiActiveAttempt {
+  taskId: string;
+  agentId: string;
+  generation: number;
+  status: "working";
+}
+
 export interface ApiProjectRun {
   runId: string | null;
   state: ProjectRunState;
@@ -826,9 +833,13 @@ export interface ApiProjectRun {
   reasonCode: string | null;
   blockerId: string | null;
   activeTaskId: string | null;
+  /** Absent on older v1 servers. An empty list is an observed zero. */
+  activeAttempts?: ApiActiveAttempt[];
   activeTaskGeneration: number | null;
   recoveredTaskGeneration: number | null;
   retryTaskId: string | null;
+  retryTargetTaskId?: string | null;
+  retryTargetGeneration?: number | null;
   allowedActions: ProjectRunAction[];
   updatedAt: string | null;
   contract: string;
@@ -1285,4 +1296,50 @@ export async function apiDisconnectIntegration(
     `/api/v1/businesses/${id(businessId)}/integrations/${id(connectionId)}`,
     { method: "DELETE", signal: opts?.signal },
   );
+}
+export interface OfficeObservation {
+  id: string;
+  kind: "task_assignment" | "model_invocation" | "model_outcome" | "tool_invocation" | "tool_outcome" | "agent_handoff" | "result_retrieved" | "approval_requested" | "approval_decided";
+  status: string;
+  occurredAt: string;
+  actorAgentId: string | null;
+  recipientAgentId: string | null;
+  taskId: string | null;
+  relatedTaskId: string | null;
+  toolName: string | null;
+  model: string | null;
+  targetIntegration: string | null;
+  generation: number | null;
+}
+
+export interface ObservationAttempt {
+  generation: number;
+  admittedAt: string | null;
+  reservationStatus: string | null;
+  confirmedCost: string | null;
+  currency: string | null;
+}
+
+export interface ObservationPage {
+  items: OfficeObservation[];
+  nextCursor: string | null;
+  attempts?: ObservationAttempt[] | null;
+}
+
+export async function apiOfficeObservations(
+  business: string, project: string, signal: AbortSignal,
+  cursor: string | null = null, taskId?: string, generation?: number,
+) {
+  const query = new URLSearchParams({limit: "50"});
+  if (cursor !== null) query.set("cursor", cursor);
+  if (taskId !== undefined) query.set("task_id", taskId);
+  if (generation !== undefined) query.set("generation", String(generation));
+  const page = await api<ObservationPage>(
+    `/api/v1/businesses/${id(business)}/projects/${id(project)}/observability?${query}`, { signal },
+  );
+  if (generation !== undefined && (
+    (cursor === null && !Array.isArray(page.attempts))
+    || page.items.some(item => item.generation !== generation || item.taskId !== taskId)
+  )) throw new Error("Attempt history is unavailable for this scope.");
+  return page;
 }

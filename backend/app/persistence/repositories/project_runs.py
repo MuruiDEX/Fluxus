@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -40,6 +40,42 @@ async def get_project_run(
     )
 
 
+async def read_run_snapshot(session: AsyncSession, business_id: str, project_id: str):
+    """Read control state and both live ownership fences from one PostgreSQL snapshot."""
+    primary = Task.id == ProjectRun.active_task_id
+    valid_slot = or_(
+        and_(
+            primary,
+            Task.execution_generation == ProjectRun.active_task_generation,
+            ProjectRun.recovered_task_generation.is_(None),
+        ),
+        and_(
+            Task.id == ProjectRun.second_task_id,
+            Task.execution_generation == ProjectRun.second_task_generation,
+            ProjectRun.second_recovered_generation.is_(None),
+        ),
+    )
+    stmt = (
+        select(ProjectRun, Task.id, Task.owner_agent_id, Task.execution_generation)
+        .outerjoin(
+            Task,
+            and_(
+                Task.business_id == ProjectRun.business_id,
+                Task.project_id == ProjectRun.project_id,
+                valid_slot,
+                Task.status == "working",
+                Task.lease_owner.is_not(None),
+                Task.lease_expires_at > func.statement_timestamp(),
+                Task.lease_expires_at <= Task.lease_deadline_at,
+            ),
+        )
+        .where(ProjectRun.business_id == business_id, ProjectRun.project_id == project_id)
+        .order_by(primary.desc())
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).all()
+
+
 async def has_working_task(session: AsyncSession, business_id: str, project_id: str) -> bool:
     task = select(Task.id).where(
         Task.business_id == business_id, Task.project_id == project_id, Task.status == "working"
@@ -48,7 +84,12 @@ async def has_working_task(session: AsyncSession, business_id: str, project_id: 
 
 
 async def unresolved_task_hold(
-    session: AsyncSession, business_id: str, project_id: str, *, task_id: str | None = None
+    session: AsyncSession,
+    business_id: str,
+    project_id: str,
+    *,
+    task_id: str | None = None,
+    active_attempts: dict[str, int] | None = None,
 ) -> str | None:
     stmt = select(BudgetReservation.task_id).where(
         BudgetReservation.business_id == business_id,
@@ -58,6 +99,16 @@ async def unresolved_task_hold(
     )
     if task_id is not None:
         stmt = stmt.where(BudgetReservation.task_id == task_id)
+    for active_id, generation in (active_attempts or {}).items():
+        # Only a currently owned generation's ordinary active hold is expected.
+        # IS NOT DISTINCT FROM keeps legacy NULL-generation holds visible.
+        stmt = stmt.where(
+            ~and_(
+                BudgetReservation.status == "active",
+                BudgetReservation.task_id == active_id,
+                BudgetReservation.execution_generation.is_not_distinct_from(generation),
+            )
+        )
     return await session.scalar(stmt.order_by(BudgetReservation.task_id).limit(1))
 
 

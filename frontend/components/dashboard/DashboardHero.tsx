@@ -1,182 +1,90 @@
 "use client";
 
+import { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Bot, Plus, ShieldCheck, Sparkles, Workflow } from "lucide-react";
+import { ArrowUpRight, CirclePlay, Plus, Orbit } from "lucide-react";
 import { FluxusOrbital } from "@/components/system/FluxusMark";
+import { AgentStatusBadge } from "@/components/system/badges";
 import { buttonClass } from "@/components/system/controls";
-import { cn } from "@/lib/cn";
+import type { Agent, Business, Project } from "@/lib/domain/types";
+import type { DataState } from "./panels";
+import { AskFluxus } from "./AskFluxus";
 
-/**
- * Dashboard hero: the Fluxus identity, the owner's welcome and the live
- * system state in one glass slab. Every value comes from the dashboard's
- * already-loaded stores; the orbital ornament is decorative only.
- */
-export function DashboardHero({
-  mode,
-  greetingName,
-  businessName,
-  systemLabel,
-  systemTone = "success",
-  activeAgents,
-  pendingApprovals,
-  onOpenCommand,
-}: {
-  mode: "demo" | "live";
-  greetingName: string;
-  businessName?: string;
-  systemLabel: string;
-  systemTone?: "success" | "warning" | "danger" | "brand";
-  activeAgents: number;
-  pendingApprovals: number;
-  onOpenCommand: () => void;
-}) {
-  const toneClass = {
-    danger: "border-danger-line bg-danger-soft text-danger-fg",
-    warning: "border-warning-line bg-warning-soft text-warning-fg",
-    brand: "border-brand/25 bg-brand-soft text-brand",
-    success: "border-success-line bg-success-soft text-success-fg",
-  }[systemTone];
+const OrbitalArtwork = memo(FluxusOrbital);
 
+function IntelligenceCore({ agents, state }: { agents: Agent[]; state: DataState }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [selectedId, select] = useState<string | null>(null);
+  const nodes = agents.filter((agent) => agent.hired).slice(0, 3);
+  const selected = nodes.find((agent) => agent.id === selectedId) ?? nodes[0];
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    let visible = true;
+    const sync = () => { element.dataset.paused = String(document.hidden || !visible); };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    });
+    sync();
+    observer.observe(element);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
   return (
-    <section
-      aria-labelledby="dashboard-title"
-      className="flux-hero relative rounded-card p-5 sm:p-6 lg:p-7"
-    >
-      <span aria-hidden="true" className="flux-scan" />
-      <div
-        aria-hidden="true"
-        className="flux-grid-overlay pointer-events-none absolute inset-0 opacity-50"
-      />
-
-      <div className="relative grid h-full items-stretch gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,380px)]">
-        <div className="flex min-w-0 flex-col justify-center">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/20 bg-surface/60 px-2.5 py-1 text-micro font-semibold uppercase tracking-[0.14em] text-brand backdrop-blur">
-              <Sparkles aria-hidden="true" className="h-3 w-3" />
-              AI Business OS
-            </span>
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-micro font-semibold",
-                toneClass,
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full bg-current",
-                  systemTone !== "danger" && "animate-pulse-dot",
-                )}
-              />
-              {systemLabel}
-            </span>
-          </div>
-
-          <h1 id="dashboard-title" className="mt-4">
-            <span className="flux-hero-title flux-holo-text block">Fluxus.</span>
-            <span className="flux-hero-lead mt-2 block font-semibold text-fg">
-              Welcome back, {greetingName}.
-            </span>
-          </h1>
-          <p className="mt-2 max-w-xl text-body-sm leading-6 text-fg-muted">
-            {businessName ? (
-              <>
-                <span className="font-semibold text-fg">{businessName}</span>{" "}
-                {mode === "live" ? "is running on server data" : "is running on a simulated demo dataset"}
-                . Your AI team is ready to execute your vision.
-              </>
-            ) : (
-              "Your AI team is ready to execute your vision."
-            )}
-          </p>
-
-          <div className="mt-5 flex flex-wrap items-center gap-2">
-            <Link
-              href="/projects/new"
-              className={buttonClass({
-                variant: "primary",
-                size: "lg",
-                className: "rounded-full px-5",
-              })}
-            >
-              <Plus aria-hidden="true" className="h-4 w-4" />
-              Create Task
-              <ArrowRight aria-hidden="true" className="h-4 w-4" />
-            </Link>
-            <a
-              href="#agent-workflow"
-              className={buttonClass({
-                variant: "secondary",
-                size: "lg",
-                className: "rounded-full bg-surface/60 backdrop-blur",
-              })}
-            >
-              <Workflow aria-hidden="true" className="h-4 w-4" />
-              View workflow
-            </a>
-            <button
-              type="button"
-              onClick={onOpenCommand}
-              className={buttonClass({ variant: "ghost", size: "lg", className: "rounded-full" })}
-            >
-              <Sparkles aria-hidden="true" className="h-4 w-4 text-brand" />
-              Ask Fluxus
-              <kbd className="ml-1 rounded-md border border-line bg-surface/70 px-1.5 py-0.5 text-micro font-semibold text-fg-subtle">
-                Ctrl K
-              </kbd>
-            </button>
-          </div>
-
-          <dl className="mt-6 flex flex-wrap gap-2">
-            <div className="flex items-center gap-2 rounded-control border border-line/70 bg-surface/55 px-3 py-1.5 backdrop-blur">
-              <dt className="text-caption text-fg-subtle">Active agents</dt>
-              <dd className="inline-flex items-center gap-1 text-caption font-bold tabular-nums text-fg">
-                <Bot aria-hidden="true" className="h-3.5 w-3.5 text-brand" />
-                {activeAgents}
-              </dd>
-            </div>
-            <div className="flex items-center gap-2 rounded-control border border-line/70 bg-surface/55 px-3 py-1.5 backdrop-blur">
-              <dt className="text-caption text-fg-subtle">Approvals</dt>
-              <dd className="text-caption font-bold tabular-nums text-fg">{pendingApprovals}</dd>
-            </div>
-            <div className="flex items-center gap-2 rounded-control border border-line/70 bg-surface/55 px-3 py-1.5 backdrop-blur">
-              <dt className="text-caption text-fg-subtle">Source</dt>
-              <dd className="text-caption font-bold text-fg">{mode === "live" ? "Server" : "Demo"}</dd>
-            </div>
-          </dl>
-        </div>
-
-        <div className="relative mx-auto hidden h-[236px] w-full max-w-[360px] self-center sm:block lg:h-[300px]">
-          <span aria-hidden="true" className="flux-aurora absolute inset-6 rounded-full" />
-          <FluxusOrbital className="h-full w-full" />
-          <div className="flux-glass absolute bottom-0 left-1/2 w-[88%] -translate-x-1/2 rounded-control px-3 py-2 shadow-card">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-micro font-semibold uppercase tracking-[0.12em] text-fg-subtle">
-                <ShieldCheck aria-hidden="true" className="h-3 w-3 text-brand" />
-                Fluxus v2.0
-              </span>
-              <span className="inline-flex items-center gap-1 text-micro font-semibold text-success-fg">
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-                {mode === "live" ? "Connected" : "Simulation ready"}
-              </span>
-            </div>
-            <div className="mt-1.5 flex items-end justify-between gap-3">
-              <p className="text-micro text-fg-subtle">
-                {mode === "live" ? "Enterprise edition · live workspace" : "Enterprise edition · demo workspace"}
-              </p>
-              <span aria-hidden="true" className="flex items-end gap-0.5">
-                {[38, 62, 48, 78, 58, 92].map((height, index) => (
-                  <span
-                    key={index}
-                    className="w-1 rounded-full bg-gradient-to-t from-brand/30 to-accent"
-                    style={{ height: (height / 100) * 18 }}
-                  />
-                ))}
-              </span>
-            </div>
-          </div>
-        </div>
+    <div ref={host} className="intelligence-core" role="group" aria-label="Fluxus Intelligence Core">
+      <div className="intelligence-orbit-stage">
+        <OrbitalArtwork className="intelligence-art" />
+        {state === "ready" && nodes.map((agent) => (
+          <button key={agent.id} type="button" className="intelligence-node"
+            data-state={agent.status} aria-label={`Inspect ${agent.name}, ${agent.role}`}
+            aria-pressed={agent.id === selected?.id} onClick={() => select(agent.id)}>
+            <span aria-hidden="true">{agent.name.slice(0, 1)}</span>
+          </button>
+        ))}
       </div>
+      <div className="intelligence-readout" aria-live="polite">
+        {state === "ready" && selected ? (
+          <>
+            <Link href={`/agents/${encodeURIComponent(selected.id)}`} title={selected.role}>
+              {selected.name}<ArrowUpRight aria-hidden="true" size={12} />
+            </Link>
+            <span className="intelligence-role">{selected.role}</span>
+            <AgentStatusBadge status={selected.status} />
+          </>
+        ) : <span>{state === "error" ? "Agent status unavailable" : state === "ready" ? "No hired agents" : "Loading agents…"}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function DashboardHero({ business, agents, agentsState = "ready", mode, project }: {
+  business: Business;
+  agents: Agent[];
+  agentsState?: DataState;
+  mode: "demo" | "live";
+  project: Project | null;
+}) {
+  return (
+    <section className="dark intelligence-hero" aria-labelledby="dashboard-title">
+      <div className="intelligence-stage">
+        <div className="intelligence-copy">
+          <p className="intelligence-eyebrow"><Orbit aria-hidden="true" size={15} /> Intelligence Core</p>
+          <h1 id="dashboard-title">Welcome back,<br /><span>{business.ownerName}.</span></h1>
+          <p className="intelligence-workspace">{business.name} <span>·</span> {mode === "live" ? "Live workspace" : "Demo workspace"}</p>
+          <div className="intelligence-links">
+            <Link href="/projects/new" className={buttonClass({ variant: "secondary", size: "sm", className: "rounded-full" })}>
+              <Plus size={14} aria-hidden="true" /> Create Task
+            </Link>
+            <a href="#agent-workflow"><CirclePlay size={15} aria-hidden="true" /> How AI Office works</a>
+          </div>
+        </div>
+        <IntelligenceCore agents={agents} state={agentsState} />
+      </div>
+      <AskFluxus mode={mode} business={business} project={project} />
     </section>
   );
 }

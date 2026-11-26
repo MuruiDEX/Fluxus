@@ -94,8 +94,12 @@ test.describe.serial("LIVE core workflow", () => {
     await expect(page.getByText("Deploy workflow service")).toBeVisible({ timeout: 30_000 });
     const card = liveCard(page, "Deploy workflow service");
     await card.getByRole("button", { name: "Run", exact: true }).click();
-    // The gate is enforced before any execution — even on a completed task.
-    await expect(page.getByText(/Waiting for approval/)).toBeVisible({ timeout: 60_000 });
+    await card.getByRole("link", { name: "Open project run controls" }).click();
+    const execution = page.getByRole("region", { name: "Project execution" });
+    await execution.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(execution.getByText("Waiting for approval", { exact: true })).toBeVisible({
+      timeout: 60_000,
+    });
   });
 
   test("approval decision records and persists", async ({ page }) => {
@@ -120,15 +124,14 @@ test.describe.serial("LIVE core workflow", () => {
   });
 
   test("gated task runs after approval (gate open, run completes)", async ({ page }) => {
-    await page.goto("/tasks");
-    await expect(page.getByText("Deploy workflow service")).toBeVisible({ timeout: 30_000 });
-    const card = liveCard(page, "Deploy workflow service");
-    await card.getByRole("button", { name: "Run", exact: true }).click();
-    // Gate open now: the run proceeds and completes on the valid result.
-    await expect(card.getByText("Completed", { exact: true })).toBeVisible({ timeout: 90_000 });
+    await page.goto("/projects");
+    await page.getByRole("link", { name: /E2E Workflow Project/ }).first().click();
+    const badge = page.getByText("Deploy workflow service", { exact: true })
+      .locator("..").getByText("Completed", { exact: true });
+    // The worker resumes automatically when the approval commits.
+    await expect(badge).toBeVisible({ timeout: 90_000 });
     await page.reload();
-    const reloaded = liveCard(page, "Deploy workflow service");
-    await expect(reloaded.getByText("Completed", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(badge).toBeVisible({ timeout: 30_000 });
   });
 
   test("driver recovers a stale task and completes it", async ({ page }) => {

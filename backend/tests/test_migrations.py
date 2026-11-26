@@ -12,7 +12,7 @@ from sqlalchemy import inspect, text
 
 from alembic import command
 from app.persistence.engine import create_engine_from_url, session_factory
-from tests.factories import make_world
+from tests.factories import BIZ, make_task, make_world
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -132,6 +132,57 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
         async with engine.connect() as conn:
             assert await conn.scalar(text("SELECT count(*) FROM projects")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM project_runs")) == 0
+            assert await conn.scalar(text("SELECT count(*) FROM execution_events")) == 0
+        event_indexes = await _index_names(mig_db_url, "execution_events")
+        assert {
+            "ix_execution_events_timeline", "ix_execution_events_task", "ix_execution_events_kind",
+        } <= event_indexes
+        command.downgrade(cfg, "0016_execution_events")
+        async with session_factory(engine)() as session, session.begin():
+            await make_task(session, "first")
+            await make_task(session, "second")
+            await session.execute(text(
+                "INSERT INTO project_runs (id, business_id, project_id, authorizing_user_id, "
+                "state, version, active_task_id, active_task_generation) "
+                "VALUES ('legacy_run', :biz, 'proj_1', 'operator', 'running', 4, 'first', 7)"
+            ), {"biz": BIZ})
+        command.upgrade(cfg, "head")
+        async with engine.begin() as conn:
+            old = (await conn.execute(text(
+                "SELECT version, active_task_id, active_task_generation, second_task_id "
+                "FROM project_runs WHERE id = 'legacy_run'"
+            ))).one()
+            assert tuple(old) == (4, "first", 7, None)
+            await conn.execute(text(
+                "UPDATE project_runs SET second_task_id = 'second', second_task_generation = 1 "
+                "WHERE id = 'legacy_run'"
+            ))
+        with pytest.raises(RuntimeError, match="Drain second execution slots"):
+            command.downgrade(cfg, "0016_execution_events")
+        async with engine.begin() as conn:
+            await conn.execute(text(
+                "UPDATE project_runs SET second_task_id = NULL, second_task_generation = NULL "
+                "WHERE id = 'legacy_run'"
+            ))
+        command.downgrade(cfg, "0015_run_recovery")
+        assert "second_task_id" not in await _column_names(mig_db_url, "project_runs")
+        assert "execution_events" not in await _table_names(mig_db_url)
+        approval_indexes = await _index_names(mig_db_url, "approvals")
+        assert "ix_approvals_observation_requested" not in approval_indexes
+        command.upgrade(cfg, "head")
+        assert {
+            "ck_project_runs_active_task",
+            "ck_project_runs_retry_task",
+            "ck_project_runs_recovered_generation",
+            "ck_project_runs_second_task",
+        } <= await _check_constraint_names(mig_db_url, "project_runs")
+        assert {"uq_project_runs_project", "ix_project_runs_due"} <= await _index_names(
+            mig_db_url, "project_runs"
+        )
+        command.downgrade(cfg, "0014_project_runs")
+        assert "recovered_task_generation" not in await _column_names(mig_db_url, "project_runs")
+        command.upgrade(cfg, "head")
+        assert "retry_task_generation" in await _column_names(mig_db_url, "project_runs")
         command.downgrade(cfg, "0013_integrations")
         assert "project_runs" not in await _table_names(mig_db_url)
     finally:

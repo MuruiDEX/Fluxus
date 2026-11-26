@@ -18,7 +18,7 @@ import { TooltipProvider } from "@/components/system/Tooltip";
  */
 export function Providers({ children }: { children: ReactNode }) {
   return (
-    <NextThemesProvider attribute="class" defaultTheme="light" enableSystem>
+    <NextThemesProvider attribute="class" defaultTheme="light" enableSystem disableTransitionOnChange>
       <MotionConfig reducedMotion="user">
         <TooltipProvider>{children}</TooltipProvider>
       </MotionConfig>

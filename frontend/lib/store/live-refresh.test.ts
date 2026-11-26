@@ -99,6 +99,18 @@ beforeEach(() => {
 });
 
 describe("LIVE refresh", () => {
+  it("preserves an unchanged task collection for workflow selectors", async () => {
+    await useLiveTasks.getState().load("biz_test", "proj_1");
+    const initial = useLiveTasks.getState().tasks;
+    expect(initial).toHaveLength(1);
+    await useLiveTasks.getState().refresh("biz_test", "proj_1");
+    expect(useLiveTasks.getState().tasks).toBe(initial);
+    taskStatus = "working";
+    await useLiveTasks.getState().refresh("biz_test", "proj_1");
+    expect(useLiveTasks.getState().tasks).not.toBe(initial);
+    expect(useLiveTasks.getState().tasks[0]?.status).toBe("working");
+  });
+
   it("applies new rows in place without clearing what is on screen", async () => {
     projectIds = ["p1"];
     await useLiveProjects.getState().load("biz_test");

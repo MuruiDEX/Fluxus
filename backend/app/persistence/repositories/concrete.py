@@ -187,7 +187,8 @@ class ProjectRepository(BaseRepository[Project]):
         stmt = (
             select(Project)
             .where(Project.business_id == business_id, Project.id == project_id)
-            .with_for_update()
+            # Financial writers serialize without upgrading sibling ledger FK locks.
+            .with_for_update(key_share=True)  # PostgreSQL FOR NO KEY UPDATE
             .execution_options(populate_existing=True)
         )
         res = await session.execute(stmt)

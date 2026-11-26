@@ -83,6 +83,41 @@ async function decide(key: string, decision: "approve" | "reject" = "approve") {
   })).ok()).toBe(true);
 }
 
+test("Office observes two live worker attempts through partial settlement", async ({ browser }) => {
+  const {context, page} = await openProject(browser, "parallel");
+  try {
+    await panel(page).getByRole("button", {name:"Start", exact:true}).click();
+    await expect.poll(() => Promise.all(["p1", "p2"].map(count))).toEqual([1,1]);
+    await page.goto("/office");
+    await page.getByLabel("Project", {exact:true}).selectOption("auto_parallel");
+    const map = page.getByRole("region", {name:"Dependency map"});
+    const node = (id:string) => map.locator(".office-map-node").filter({hasText:`[auto:${id}]`});
+    await expect(page.getByText("2 active attempts",{exact:true})).toBeVisible();
+    for (const id of ["p1", "p2"]) {
+      await node(id).click();
+      const inspector = map.getByRole("region", {name:"Task inspector"});
+      await expect(inspector.getByRole("heading",{name:`Task [auto:${id}]`})).toBeVisible();
+      await expect(inspector.getByText(id === "p2" ? "Generation 1 · working · Analyst" : "Generation 1 · working · A")).toBeVisible();
+      const selector = inspector.getByRole("combobox", { name: "Execution attempt" });
+      await expect(selector).toHaveValue("");
+      await selector.selectOption("1");
+      await expect(inspector.getByText("Budget reservation · active")).toBeVisible();
+    }
+    await release("p1");
+    await expect(node("p1")).toHaveAttribute("data-state","completed");
+    await expect(node("p2")).toHaveAttribute("aria-pressed","true");
+    await expect(node("p2")).toContainText("Running · Gen 1");
+    expect(await count("p3")).toBe(0);
+    await release("p2");
+    await expect.poll(async () => (await run("parallel")).state).toBe("completed");
+    await expect(page.getByText("0 active attempts",{exact:true})).toBeVisible();
+    expect(await count("p3")).toBe(1);
+  } finally {
+    await Promise.all(["p1","p2"].map(release));
+    await context.close();
+  }
+});
+
 test("A · the worker advances a chain with every browser context closed", async ({ browser }) => {
   const { context, page } = await openProject(browser, "a");
   await panel(page).getByRole("button", { name: "Start", exact: true }).click();
@@ -167,6 +202,30 @@ test("E · a definite failure exposes Retry after the active slot clears", async
   })).status()).toBe(409);
   await expect.poll(async () => (await run("e")).state).toBe("completed");
   expect(await count("e1")).toBe(2);
+  await page.goto("/office");
+  await page.getByLabel("Project", { exact:true }).selectOption("auto_e");
+  await page.locator(".office-map-node").filter({hasText:"[auto:e1]"}).click();
+  const inspector = page.getByRole("region", {name:"Task inspector"});
+  const selector = inspector.getByRole("combobox", {name:"Execution attempt"});
+  for (const [generation, outcome] of [["1", "failed"], ["2", "succeeded"]]) {
+    await selector.selectOption(generation);
+    const events = inspector.getByRole("list", {name:"Task history events"});
+    await expect(events.getByRole("listitem").filter({hasText:"Model outcome"})).toContainText(outcome);
+    await expect(events.getByRole("listitem").filter({hasNotText:`Generation ${generation}`})).toHaveCount(0);
+  }
+  await expect(inspector.getByText(/Confirmed cost · [0-9.]+ USD/)).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({width, height:900});
+    const expected = width === 1440 ? "2" : "1";
+    await selector.selectOption(expected);
+    await expect(inspector.getByRole("listitem").filter({hasText:"Model outcome"}))
+      .toContainText(expected === "1" ? "failed" : "succeeded");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const name = `attempt-inspector-${width}`;
+    const path = test.info().outputPath(name + ".png");
+    await inspector.screenshot({path});
+    await test.info().attach(name, {path, contentType:"image/png"});
+  }
   await context.close();
 });
 

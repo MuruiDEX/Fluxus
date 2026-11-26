@@ -6,7 +6,7 @@ approval (`tasks.approval_gate_id`) and an approval may target a task
 stored verbatim and never parsed.
 """
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.base import ID_LEN, Base, BusinessScopedMixin, IdMixin, TimestampMixin
@@ -15,7 +15,16 @@ from app.persistence.enums import ApprovalStatus, literal_check
 
 class Approval(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     __tablename__ = "approvals"
-    __table_args__ = (literal_check("status", ApprovalStatus, "ck_approvals_status"),)
+    __table_args__ = (
+        literal_check("status", ApprovalStatus, "ck_approvals_status"),
+        Index(
+            "ix_approvals_observation_requested", "business_id", "project_id", "created_at", "id",
+        ),
+        Index(
+            "ix_approvals_observation_decided", "business_id", "project_id", "updated_at", "id",
+            postgresql_where=text("status IN ('approved', 'rejected')"),
+        ),
+    )
 
     business_id: Mapped[str] = mapped_column(
         String(ID_LEN), ForeignKey("businesses.id", ondelete="CASCADE"), index=True

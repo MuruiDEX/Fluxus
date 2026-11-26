@@ -20,9 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.persistence.enums import ReservationStatus
 from app.persistence.exceptions import new_id, validate_id
 from app.persistence.models.business import Business
-from app.persistence.models.project import Project
 from app.persistence.models.usage import BudgetReservation, UsageReconciliation, UsageRecord
 from app.persistence.repositories.base import quantize_money
+from app.persistence.repositories.concrete import ProjectRepository
 
 _PENDING = (ReservationStatus.ACTIVE.value, ReservationStatus.AMBIGUOUS.value)
 
@@ -746,13 +746,7 @@ class BudgetReservationRepository:
         business = await self.lock_business(session, business_id)
         if business is None:
             return None
-        lock = (
-            select(Project)
-            .where(Project.business_id == business_id, Project.id == project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        project = (await session.execute(lock)).scalar_one_or_none()
+        project = await ProjectRepository().lock_for_update(session, business_id, project_id)
         if project is None:
             return None
         if not await self._fits_business_budget(session, business, amount):

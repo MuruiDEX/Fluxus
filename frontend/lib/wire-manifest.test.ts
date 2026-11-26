@@ -45,6 +45,7 @@ import {
   apiListBrain,
   apiListMarketplace,
   apiListUsage,
+  apiOfficeObservations,
   apiListProjects,
   apiListTasks,
   apiPatchProject,
@@ -87,7 +88,8 @@ const DUMMY = "x";
 const RUN_PATH = "/api/v1/businesses/{business_id}/projects/{project_id}/run";
 const RUN_FIELDS = [
   "runId", "state", "version", "schedulingMode", "reasonCode", "blockerId", "activeTaskId",
-  "activeTaskGeneration", "recoveredTaskGeneration", "retryTaskId", "allowedActions",
+  "activeTaskGeneration", "activeAttempts", "recoveredTaskGeneration", "retryTaskId", "allowedActions",
+  "retryTargetTaskId", "retryTargetGeneration",
   "updatedAt", "contract",
 ];
 const RUN_COMMANDS: ProjectRunCommand[] = [
@@ -96,6 +98,15 @@ const RUN_COMMANDS: ProjectRunCommand[] = [
 ];
 
 const CASES: ClientCase[] = [
+  {
+    name: "apiOfficeObservations by attempt",
+    call: () => apiOfficeObservations(DUMMY, DUMMY, new AbortController().signal, "cursor", DUMMY, 2),
+    template: "/api/v1/businesses/{business_id}/projects/{project_id}/observability",
+    schema: "ProjectObservabilityResponse",
+    fields: ["items", "nextCursor", "attempts", "executionCoverage", "contract"],
+    query: {task_id: DUMMY, generation: "2", cursor: "cursor"},
+    money: [],
+  },
   {
     name: "apiGetProjectRun",
     call: () => apiGetProjectRun(DUMMY, DUMMY),
@@ -433,6 +444,10 @@ const CASES: ClientCase[] = [
 // Item shapes are covered through their list/single endpoints above; this
 // table pins the remaining single-item schemas to their field sets.
 const ITEM_SCHEMAS: Record<string, { fields: string[]; money: string[] }> = {
+  ObservationAttempt: {
+    fields: ["generation", "admittedAt", "reservationStatus", "confirmedCost", "currency"],
+    money: ["confirmedCost"],
+  },
   ActivityResponse: {
     fields: ["id", "at", "agentName", "text", "kind", "cost", "contract"],
     money: ["cost"],

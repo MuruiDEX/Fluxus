@@ -965,39 +965,8 @@ export function buildWorkflowModel(input: WorkflowInput): WorkflowModel {
     note: "Business-wide destination; no project-scoped Brain link is available.",
   };
 
-  const activityLoading = activityAvailability === "loading";
-  const activityAvailable = activityAvailability === "available";
-  const activityScopeClaim: WorkflowActivityScope = activityAvailable
-    ? activityScope
-    : "unknown";
-  const activity: WorkflowActivity = {
-    state: activityLoading
-      ? "loading"
-      : activityAvailable
-        ? "available"
-        : "unavailable",
-    scope: activityScopeClaim,
-    scopedToProject: activityScopeClaim === "project",
-    preview: activityAvailable ? input.events.slice(0, 8) : [],
-    providedCount: activityAvailable ? input.events.length : 0,
-    label: !activityAvailable
-      ? "Activity"
-      : activityScope === "project"
-        ? "Project activity"
-        : input.mode === "demo"
-          ? "Business activity (demo)"
-          : "Business activity",
-    note:
-      activityAvailability === "loading"
-        ? "Activity data is loading."
-        : activityAvailability === "unavailable"
-        ? "Activity data is unavailable; no events were supplied."
-        : activityScope === "project"
-          ? "Project-scoped activity provided by the caller."
-          : input.mode === "demo"
-            ? "Demo activity is business-wide and cannot be attributed to one project."
-            : "Business-wide activity; not project-scoped.",
-  };
+  const activity = buildWorkflowActivity(input.mode, activityScope, activityAvailability, input.events);
+  const activityAvailable = activity.state === "available";
 
   const stages: readonly WorkflowStage[] = [
     goal,
@@ -1081,5 +1050,46 @@ export function buildWorkflowModel(input: WorkflowInput): WorkflowModel {
     progress,
     activity,
     limitations: Array.from(limitations),
+  };
+}
+
+export function buildWorkflowActivity(
+  mode: WorkflowMode,
+  activityScope: ActivityScope,
+  activityAvailability: WorkflowActivityAvailability,
+  events: readonly ActivityEvent[],
+): WorkflowActivity {
+  const activityLoading = activityAvailability === "loading";
+  const activityAvailable = activityAvailability === "available";
+  const activityScopeClaim: WorkflowActivityScope = activityAvailable
+    ? activityScope
+    : "unknown";
+  return {
+    state: activityLoading
+      ? "loading"
+      : activityAvailable
+        ? "available"
+        : "unavailable",
+    scope: activityScopeClaim,
+    scopedToProject: activityScopeClaim === "project",
+    preview: activityAvailable ? events.slice(0, 8) : [],
+    providedCount: activityAvailable ? events.length : 0,
+    label: !activityAvailable
+      ? "Activity"
+      : activityScope === "project"
+        ? "Project activity"
+        : mode === "demo"
+          ? "Business activity (demo)"
+          : "Business activity",
+    note:
+      activityAvailability === "loading"
+        ? "Activity data is loading."
+        : activityAvailability === "unavailable"
+        ? "Activity data is unavailable; no events were supplied."
+        : activityScope === "project"
+          ? "Project-scoped activity provided by the caller."
+          : mode === "demo"
+            ? "Demo activity is business-wide and cannot be attributed to one project."
+            : "Business-wide activity; not project-scoped.",
   };
 }

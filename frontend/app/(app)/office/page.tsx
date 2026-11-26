@@ -4,18 +4,18 @@ import { useEffect, useMemo } from "react";
 import { DemoBadge, PageHeader } from "@/components/system/ui";
 import { EngineControls } from "@/components/system/EngineControls";
 import { WorkflowView } from "@/components/workflow/WorkflowView";
+import { OfficeOperations } from "@/components/workflow/OfficeOperations";
 import { LiveOffice } from "@/components/live/LiveOffice";
 import { startLoop } from "@/lib/sim/engine";
-import { useActivity, useAgents, useApprovals, useBusiness, useProjects } from "@/lib/store/app";
+import { useAgents, useApprovals, useBusiness, useProjects } from "@/lib/store/app";
 import { useSession } from "@/lib/store/auth";
 import { isLiveContext } from "@/lib/store/live";
 import { buildWorkflowModel } from "@/lib/workflow";
 
 function DemoOfficePage() {
   const agents = useAgents((s) => s.agents);
-  const events = useActivity((s) => s.events);
   const allApprovals = useApprovals((s) => s.approvals);
-  const { currentBusinessId } = useBusiness();
+  const currentBusinessId = useBusiness((s) => s.currentBusinessId);
   const activeProjectId = useProjects((s) => s.activeProjectId);
   const allTasks = useProjects((s) => s.tasks);
   const projects = useProjects((s) => s.projects);
@@ -32,14 +32,14 @@ function DemoOfficePage() {
         tasks: allTasks,
         agents,
         approvals: allApprovals,
-        events,
+        events: [],
         mode: "demo",
         activityScope: "business",
         // The local demo store is the full approval dataset: it is seeded and
         // updated in place, and DEMO has no paging or remote partial fetches.
         approvalsCompleteness: "complete",
       }),
-    [activeProject, allApprovals, agents, allTasks, events],
+    [activeProject, allApprovals, agents, allTasks],
   );
 
   // The office comes alive on open; the guarded engine ignores duplicate starts.
@@ -60,15 +60,16 @@ function DemoOfficePage() {
           />
         }
       />
-      <WorkflowView model={workflow} className="mt-4" />
+      <WorkflowView key={activeProjectId} model={workflow} operations={<OfficeOperations model={workflow} />} />
     </>
   );
 }
 
 export default function OfficePage() {
-  const { status, currentBusinessId } = useSession();
+  const status = useSession((s) => s.status);
+  const currentBusinessId = useSession((s) => s.currentBusinessId);
   if (isLiveContext(status, currentBusinessId)) {
-    return <LiveOffice businessId={currentBusinessId} />;
+    return <LiveOffice key={currentBusinessId} businessId={currentBusinessId} />;
   }
   return <DemoOfficePage />;
 }

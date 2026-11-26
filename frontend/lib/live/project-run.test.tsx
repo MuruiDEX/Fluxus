@@ -18,6 +18,17 @@ const idle: ApiProjectRun = {
   ...run, runId: null, state: "idle", version: 0, schedulingMode: "manual", allowedActions: [],
 };
 
+it("counts attempts even when one agent owns both, and distinguishes an older server", () => {
+  const status = (value: ApiProjectRun) => renderToStaticMarkup(
+    <ProjectRunStatus run={value} tasks={[]} approvals={[]} agents={[]} />
+  );
+  expect(status({...run, activeAttempts: ["a", "b"].map(taskId => ({
+    taskId, agentId: "same", generation: 1, status: "working",
+  }))})).toContain("2 active attempts");
+  expect(status({...run, activeAttempts: []})).toContain("0 active attempts");
+  expect(status(run)).toContain("Active attempt details unavailable on this server");
+});
+
 function task(id: string, status: Task["status"], fields: Partial<Task> = {}) {
   return { id, title: id, status, dependsOn: [], ...fields } as Task;
 }
@@ -68,6 +79,9 @@ describe("persisted project workflow", () => {
     expect(retryTarget({ ...blocked, activeTaskId: "task-2", activeTaskGeneration: 2 })).toBeNull();
     expect(retryTarget({
       ...blocked, activeTaskId: "task-1", activeTaskGeneration: 2, recoveredTaskGeneration: 3,
+    })).toBeNull();
+    expect(retryTarget({
+      ...blocked, retryTargetTaskId: "task-1", retryTargetGeneration: 3,
     })).toEqual({ taskId: "task-1", expectedTaskGeneration: 3 });
   });
 

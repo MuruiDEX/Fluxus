@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Card,
   LiveBadge,
@@ -9,9 +9,12 @@ import {
   PrimaryLink,
   Skeleton,
 } from "@/components/system/ui";
+import { OfficeFeed, useOfficeFeed } from "@/components/workflow/OfficeFeed";
 import { WorkflowView } from "@/components/workflow/WorkflowView";
 import { LiveSyncStatus } from "@/components/system/LiveSyncStatus";
-import { ProjectRunStatus } from "@/components/system/ProjectRun";
+import { ProjectRunActions, ProjectRunStatus } from "@/components/system/ProjectRun";
+import { OfficeOperations } from "@/components/workflow/OfficeOperations";
+import { Button, Select } from "@/components/system/controls";
 import { combineRefreshReports, hasActiveWork } from "@/lib/live/live-refresh";
 import { useLiveRefresh } from "@/lib/live/use-live-refresh";
 import { useProjectRun } from "@/lib/live/use-project-run";
@@ -108,12 +111,6 @@ export function LiveOffice({ businessId }: { businessId: string }) {
   const approvalsBusinessId = useLiveApprovals((s) => s.businessId);
   const approvalsError = useLiveApprovals((s) => s.error);
 
-  const activityEvents = useLiveActivity((s) => s.events);
-  const activityStatus = useLiveActivity((s) => s.status);
-  const activityBusinessId = useLiveActivity((s) => s.businessId);
-  const activityProjectId = useLiveActivity((s) => s.projectId);
-  const activityError = useLiveActivity((s) => s.error);
-
   const tasks = useLiveTasks((s) => s.tasks);
   const tasksStatus = useLiveTasks((s) => s.status);
   const tasksKey = useLiveTasks((s) => s.key);
@@ -123,7 +120,6 @@ export function LiveOffice({ businessId }: { businessId: string }) {
     void useLiveAgentsList.getState().load(businessId);
     void useLiveProjects.getState().load(businessId);
     void useLiveApprovals.getState().load(businessId);
-    void useLiveActivity.getState().load({ businessId });
     return () => {
       useLiveAgentsList.getState().reset();
       useLiveProjects.getState().reset();
@@ -133,7 +129,10 @@ export function LiveOffice({ businessId }: { businessId: string }) {
     };
   }, [businessId]);
 
-  const selectedProject = selectLiveOfficeProjectForBusiness(
+  const [requestedProjectId, setRequestedProjectId] = useState<string | null>(null);
+  const projectsInScope = projectsStatus === "ready" && projectsBusinessId === businessId;
+  const selectedProject = (projectsInScope ? projects.find(({ id }) => id === requestedProjectId) : null)
+    ?? selectLiveOfficeProjectForBusiness(
     {
       status: projectsStatus,
       businessId: projectsBusinessId,
@@ -142,6 +141,7 @@ export function LiveOffice({ businessId }: { businessId: string }) {
     businessId,
   );
   const selectedProjectId = selectedProject?.id ?? null;
+  const {feed, refresh: refreshFeed} = useOfficeFeed(businessId, selectedProjectId);
   const execution = useProjectRun(businessId, selectedProjectId);
   const refreshRun = execution.refresh;
   const expectedTaskKey =
@@ -155,6 +155,9 @@ export function LiveOffice({ businessId }: { businessId: string }) {
       selectedProjectId,
       projectsBusinessId,
     );
+    if (selectedProjectId !== null && projectsBusinessId === businessId) {
+      void useLiveActivity.getState().load({ businessId, projectId: selectedProjectId });
+    }
   }, [businessId, projectsBusinessId, selectedProjectId]);
 
   useEffect(() => {
@@ -166,27 +169,31 @@ export function LiveOffice({ businessId }: { businessId: string }) {
   // approvals are re-read on the fast cadence; projects and activity ride the
   // slow one. Refreshes are in-place, so an update never blanks the workflow.
   const refreshFast = useCallback(
-    () =>
-      Promise.all([
+    () => {
+      void refreshFeed();
+      return Promise.all([
         selectedProjectId === null
           ? Promise.resolve({ outcome: "skipped" as const })
           : useLiveTasks.getState().refresh(businessId, selectedProjectId),
         useLiveAgentsList.getState().refresh(businessId),
         useLiveApprovals.getState().refresh(businessId),
         refreshRun(),
-      ]).then(combineRefreshReports),
-    [businessId, selectedProjectId, refreshRun],
+      ]).then(combineRefreshReports);
+    },
+    [businessId, selectedProjectId, refreshRun, refreshFeed],
   );
   const refreshSlow = useCallback(
     () =>
       Promise.all([
         useLiveProjects.getState().refresh(businessId),
-        useLiveActivity.getState().refresh({ businessId }),
+        selectedProjectId === null
+          ? Promise.resolve({ outcome: "skipped" as const })
+          : useLiveActivity.getState().refresh({ businessId, projectId: selectedProjectId }),
       ]).then(combineRefreshReports),
-    [businessId],
+    [businessId, selectedProjectId],
   );
   const run = execution.mode === "server" ? execution.run : null;
-  const active = run?.state === "running" || run?.state === "waiting_approval";
+  const active = run?.state === "running" || run?.state === "waiting_approval" || !!run?.activeTaskId;
   const sync = useLiveRefresh(true, active || (!run && hasActiveWork(tasks, agents)), {
     fast: refreshFast,
     slow: refreshSlow,
@@ -195,8 +202,9 @@ export function LiveOffice({ businessId }: { businessId: string }) {
   const taskSourceStatus = tasksKeyMatches ? tasksStatus : "loading";
   const taskSourceError = tasksKeyMatches ? tasksError : null;
 
-  const result = buildLiveOfficeWorkflowModel({
+  const result = useMemo(() => buildLiveOfficeWorkflowModel({
     businessId,
+    selectedProjectId,
     projects: {
       status: projectsStatus,
       businessId: projectsBusinessId,
@@ -225,19 +233,18 @@ export function LiveOffice({ businessId }: { businessId: string }) {
       approvals,
       error: approvalsError,
     },
-    activity: {
-      status: activityStatus,
-      businessId: activityBusinessId,
-      projectId: activityProjectId,
-      events: activityEvents,
-      error: activityError,
-    },
-  });
+    // The Activity tab owns its subscription. The workflow only needs the
+    // project provenance, so activity changes never rebuild the graph.
+    activityScope: "project",
+    activity: { status: "ready", businessId, projectId: selectedProjectId, events: [], error: null },
+  }), [
+    businessId, selectedProjectId, projects, projectsStatus, projectsBusinessId, projectsError,
+    tasks, tasksKeyMatches, taskSourceStatus, taskSourceError,
+    agents, agentsStatus, agentsBusinessId, agentsError,
+    approvals, approvalsStatus, approvalsBusinessId, approvalsError,
+  ]);
 
   const hiredAgents = agents.filter((agent) => agent.hired);
-  const workingNow = hiredAgents.filter(
-    (agent) => agent.status === "working" || agent.status === "thinking",
-  );
   const agentsBelongToBusiness = agentsBusinessId === businessId;
   const agentsReady = agentsBelongToBusiness && agentsStatus === "ready";
   const agentsFailed = agentsBelongToBusiness && agentsStatus === "error";
@@ -251,11 +258,20 @@ export function LiveOffice({ businessId }: { businessId: string }) {
         badge={<LiveBadge />}
         sub={
           agentsReady
-            ? `${hiredAgents.length} AI employee${hiredAgents.length === 1 ? "" : "s"} · ${workingNow.length} active now`
+            ? `${hiredAgents.length} AI employee${hiredAgents.length === 1 ? "" : "s"}`
             : agentsFailed
               ? "AI team unavailable"
               : "Loading AI team…"
         }
+        actions={projectsInScope && projects.length > 1 && (
+          <div className="flex items-center gap-2 text-caption text-fg-muted">
+            <label htmlFor="office-project-select">Project</label>
+            <Select id="office-project-select" value={selectedProjectId ?? ""} onChange={(event) => setRequestedProjectId(event.target.value)}
+              className="w-auto max-w-52">
+              {projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
+            </Select>
+          </div>
+        )}
       />
 
       <LiveSyncStatus {...sync} className="mt-1" />
@@ -311,11 +327,42 @@ export function LiveOffice({ businessId }: { businessId: string }) {
       {result.status === "no_project" && <NoProject />}
 
       {result.status === "ready" && (
-        <WorkflowView model={result.model} className="mt-4" runStatus={run ? (
-          <ProjectRunStatus run={run} tasks={tasksKeyMatches ? tasks : []}
-            approvals={approvalsBusinessId === businessId ? approvals : []}
-            agents={agentsBelongToBusiness ? agents : []} stale={!!execution.error || !!sync.error} />
-        ) : execution.error && <span className="text-caption text-warning-fg">{execution.error}</span>} />
+        <OfficeFeed.Provider value={feed}><WorkflowView key={expectedTaskKey} model={result.model}
+          activeAttempts={run?.schedulingMode === "managed" && !execution.error ? run.activeAttempts : undefined}
+          operations={<OfficeOperations model={result.model} businessId={businessId} />}
+          runStatus={
+            <Card className="flux-panel space-y-2 p-4">
+              <h2 className="text-heading-sm font-semibold text-fg">Project run</h2>
+              {run ? (
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <ProjectRunStatus run={run} tasks={tasksKeyMatches ? tasks : []}
+                    approvals={approvalsStatus === "ready" && approvalsBusinessId === businessId ? approvals : []}
+                    agents={agentsReady ? agents : []} stale={!!execution.error || !!sync.error} />
+                  <div className="min-w-0 space-y-2">
+                    <ProjectRunActions run={run} pending={execution.pending} disabled={!!execution.error}
+                      commandError={execution.commandError} issue={(command) => {
+                        void execution.issue(command).then(() => {
+                          if (selectedProjectId !== null) {
+                            return useLiveActivity.getState().refresh({ businessId, projectId: selectedProjectId });
+                          }
+                        });
+                      }} />
+                  </div>
+                </div>
+              ) : !execution.error && (
+                <p className="text-caption text-fg-muted" role="status">
+                  {execution.legacyRoute ? "This server uses manual execution on the project page." : "Loading run state…"}
+                </p>
+              )}
+              {execution.error && (
+                <div className="flex flex-wrap items-center gap-2 text-caption text-warning-fg" role="status">
+                  {execution.error}
+                  <Button size="sm" variant="outline" onClick={() => void refreshRun()}>Refresh run</Button>
+                </div>
+              )}
+            </Card>
+          }
+        /></OfficeFeed.Provider>
       )}
     </>
   );

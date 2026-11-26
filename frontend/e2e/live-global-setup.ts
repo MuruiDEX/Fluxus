@@ -8,12 +8,9 @@ import { rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
+import { isolatedLiveDatabase, liveBackendDirectory, liveDatabase } from "./live-env";
 
 const execFileAsync = promisify(execFile);
-
-const BACKEND_DIR = path.resolve(__dirname, "..", "..", "backend");
-const DEV_SYNC_URL = "postgresql://muse:muse@127.0.0.1:5432/muse";
-const DEV_ASYNC_URL = "postgresql+asyncpg://muse:muse@127.0.0.1:5432/muse";
 
 function waitPort(host: string, port: number, timeoutMs: number): Promise<void> {
   const started = Date.now();
@@ -46,17 +43,19 @@ export default async function globalSetup(): Promise<void> {
   const statePath = path.resolve(__dirname, ".auth-state.json");
   await rm(statePath, { force: true });
   await writeFile(statePath, JSON.stringify({ cookies: [], origins: [] }));
-  await execFileAsync("docker", ["compose", "up", "-d", "postgres"], { cwd: BACKEND_DIR });
-  await waitPort("127.0.0.1", 5432, 120_000);
+  if (!isolatedLiveDatabase) {
+    await execFileAsync("docker", ["compose", "up", "-d", "postgres"], { cwd: liveBackendDirectory });
+    await waitPort("127.0.0.1", 5432, 120_000);
+  }
   await execFileAsync("alembic", ["upgrade", "head"], {
-    cwd: BACKEND_DIR,
-    env: { ...process.env, APP_DATABASE_URL: DEV_SYNC_URL },
+    cwd: liveBackendDirectory,
+    env: { ...process.env, APP_DATABASE_URL: liveDatabase },
   });
   await execFileAsync("python", ["scripts/e2e_live_setup.py"], {
-    cwd: BACKEND_DIR,
+    cwd: liveBackendDirectory,
     env: {
       ...process.env,
-      APP_DATABASE_URL: DEV_ASYNC_URL,
+      APP_DATABASE_URL: liveDatabase,
       APP_ENVIRONMENT: "test",
       APP_ALLOW_E2E_SETUP: "1",
     },

@@ -6,7 +6,7 @@ Rules enforced:
   confirmed project-scoped usage exactly once. Never incremented, so re-running
   on the same state yields the same value (idempotent, no double-count by
   construction; the task-linked and task-less terms are disjoint).
-- The project row is locked (SELECT … FOR UPDATE) inside the caller's
+- The project row is locked (SELECT … FOR NO KEY UPDATE) inside the caller's
   transaction, so concurrent writers serialize on the project, not on tasks.
 - Decimal / ROUND_HALF_UP / cent quantum — matches the frontend engine.
 - Stage-4 orchestration MUST call this after writing task costs and MUST NOT
@@ -18,9 +18,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.persistence.models.project import Project
 from app.persistence.models.task import Task
 from app.persistence.models.usage import UsageRecord
+from app.persistence.repositories.concrete import ProjectRepository
 
 CENT = Decimal("0.01")
 
@@ -59,12 +59,7 @@ async def recalculate_project_spend(
     session: AsyncSession, business_id: str, project_id: str
 ) -> Decimal:
     # Lock the project row first: concurrent recalculations serialize here.
-    project_stmt = (
-        select(Project)
-        .where(Project.business_id == business_id, Project.id == project_id)
-        .with_for_update()
-    )
-    project = (await session.execute(project_stmt)).scalar_one_or_none()
+    project = await ProjectRepository().lock_for_update(session, business_id, project_id)
     if project is None:
         raise ValueError(f"unknown project: {project_id}")
 

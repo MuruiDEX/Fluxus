@@ -239,6 +239,18 @@ describe("WorkflowView spine", () => {
 });
 
 describe("WorkflowView lanes", () => {
+  it("shows the leased generation and owner while task pagination catches up", () => {
+    const model = build({mode:"live", tasks:[
+      makeTask({id:"new", title:"Fresh attempt"}),
+      makeTask({id:"old", title:"Settling", status:"working"}),
+    ]});
+    const markup = renderToStaticMarkup(<WorkflowView model={model} activeAttempts={[
+      {taskId:"new", agentId:"current-owner", generation:3, status:"working"},
+    ]} />);
+    expect(markup).toContain("Running · Gen 3");
+    expect(markup).toContain("current-owner");
+    expect(markup).toContain("Awaiting task update");
+  });
   it("always renders the four primary lanes and hides conditional strips when empty", () => {
     const markup = html(build({ tasks: [] }));
 
@@ -415,7 +427,7 @@ describe("WorkflowView lanes", () => {
     expect(markup).toContain("<summary");
     expect(markup).toContain("t_missing (not loaded)");
     expect(markup).toContain("Approval pending");
-    expect(markup).not.toContain("<button");
+    expect(markup.slice(markup.indexOf('data-lane="running"'))).not.toContain("<button");
     expect(markup).not.toContain("Run task");
   });
 
@@ -646,6 +658,6 @@ describe("WorkflowView provenance", () => {
     expect(markup).toContain("<details");
     expect(markup).toContain("<summary");
     expect(markup).not.toContain("animate-");
-    expect(markup).not.toContain("<button");
+    expect(markup).toContain('aria-label="Fit to view"');
   });
 });

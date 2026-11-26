@@ -19,6 +19,72 @@ class Contracted(BaseModel):
     contract: str = "v1"
 
 
+ObservationKind = Literal[
+    "task_assignment", "model_invocation", "model_outcome", "tool_invocation", "tool_outcome",
+    "agent_handoff", "result_retrieved", "approval_requested", "approval_decided",
+]
+
+
+class ObservationEventResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    kind: ObservationKind
+    status: str
+    occurred_at: datetime = Field(alias="occurredAt")
+    task_id: str | None = Field(alias="taskId")
+    related_task_id: str | None = Field(alias="relatedTaskId")
+    actor_agent_id: str | None = Field(alias="actorAgentId")
+    recipient_agent_id: str | None = Field(alias="recipientAgentId")
+    generation: int | None
+    sequence: int | None
+    call_index: int | None = Field(alias="callIndex")
+    tool_name: str | None = Field(alias="toolName")
+    provider: str | None
+    model: str | None
+    target_integration: str | None = Field(alias="targetIntegration")
+    approval_id: str | None = Field(alias="approvalId")
+    approval_status: str | None = Field(alias="approvalStatus")
+
+
+class ObservationAttempt(BaseModel):
+    generation: int
+    admitted_at: datetime | None = Field(default=None, alias="admittedAt")
+    reservation_status: str | None = Field(default=None, alias="reservationStatus")
+    confirmed_cost: Decimal | None = Field(default=None, alias="confirmedCost")
+    currency: str | None = None
+
+
+class ProjectObservabilityResponse(Contracted):
+    attempts: list[ObservationAttempt] | None = None
+    items: list[ObservationEventResponse]
+    next_cursor: str | None = Field(alias="nextCursor")
+    execution_coverage: Literal["partial", "no_recorded_events"] = Field(alias="executionCoverage")
+    historical_backfill: Literal[False] = Field(default=False, alias="historicalBackfill")
+    agent_messages_available: Literal[False] = Field(default=False, alias="agentMessagesAvailable")
+
+
+class ObservabilityBlockedTask(BaseModel):
+    task_id: str = Field(alias="taskId")
+    status: Literal["waiting_approval", "waiting_assets"]
+    approval_id: str | None = Field(alias="approvalId")
+
+
+class ObservabilityQuestionState(BaseModel):
+    position: int
+    status: Literal["awaiting_response", "answered", "unanswered"]
+
+
+class ProjectHumanInputResponse(Contracted):
+    brief_id: str | None = Field(alias="briefId")
+    question_count: int | None = Field(alias="questionCount")
+    answered_count: int | None = Field(alias="answeredCount")
+    awaiting_response_count: int | None = Field(alias="awaitingResponseCount")
+    questions: list[ObservabilityQuestionState]
+    blocked_tasks: list[ObservabilityBlockedTask] = Field(alias="blockedTasks")
+    next_task_cursor: str | None = Field(alias="nextTaskCursor")
+
+
 class RunCommand(BaseModel):
     expected_version: int = Field(alias="expectedVersion", ge=0, strict=True)
 
@@ -32,6 +98,15 @@ class RetryRunCommand(RunCommand):
     expected_task_generation: int = Field(alias="expectedTaskGeneration", ge=0, strict=True)
 
 
+class ActiveAttemptResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    task_id: str = Field(alias="taskId")
+    agent_id: str = Field(alias="agentId")
+    generation: int
+    status: Literal["working"]
+
+
 class ProjectRunResponse(Contracted):
     run_id: str | None = Field(default=None, alias="runId")
     state: Literal[
@@ -42,9 +117,14 @@ class ProjectRunResponse(Contracted):
     reason_code: str | None = Field(default=None, alias="reasonCode")
     blocker_id: str | None = Field(default=None, alias="blockerId")
     active_task_id: str | None = Field(default=None, alias="activeTaskId")
+    active_attempts: list[ActiveAttemptResponse] = Field(
+        default_factory=list, alias="activeAttempts"
+    )
     active_task_generation: int | None = Field(default=None, alias="activeTaskGeneration")
     recovered_task_generation: int | None = Field(default=None, alias="recoveredTaskGeneration")
     retry_task_id: str | None = Field(default=None, alias="retryTaskId")
+    retry_target_task_id: str | None = Field(default=None, alias="retryTargetTaskId")
+    retry_target_generation: int | None = Field(default=None, alias="retryTargetGeneration")
     allowed_actions: list[str] = Field(alias="allowedActions")
     updated_at: datetime | None = Field(default=None, alias="updatedAt")
 

@@ -117,8 +117,8 @@ describe("semantic design tokens", () => {
   });
 
   it("keeps shell geometry in one place and consumes the variables", () => {
-    expect(lightBlock).toContain("--flux-sidebar-w: 232px;");
-    expect(lightBlock).toContain("--flux-topbar-h: 60px;");
+    expect(lightBlock).toContain("--flux-sidebar-w: 211px;");
+    expect(lightBlock).toContain("--flux-topbar-h: 65px;");
     expect(lightBlock).toContain("--flux-page-max: 1440px;");
 
     expect(read("app/(app)/layout.tsx")).toContain("max-w-(--flux-page-max)");

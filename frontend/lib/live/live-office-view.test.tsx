@@ -214,7 +214,7 @@ function seedLive({
   store.current.activity = {
     status: activityStatus,
     businessId: BIZ,
-    projectId: null,
+    projectId: projects.find((project) => project.status !== "completed")?.id ?? projects[0]?.id ?? null,
     events: [],
     total: 0,
     error: activityError,
@@ -455,13 +455,22 @@ describe("LiveOffice integration", () => {
     expect(markup).not.toContain('data-task-id="task_a"');
   });
 
-  it("keeps activity scope unknown while loading and business after success", () => {
+  it("keeps activity scope unknown while loading and scoped to the selected project after success", () => {
     seedLive({ activityStatus: "loading" });
     let markup = renderOffice();
     expect(markup).toContain('data-activity-scope="unknown"');
 
     seedLive({ activityStatus: "ready" });
     markup = renderOffice();
-    expect(markup).toContain('data-activity-scope="business"');
+    expect(markup).toContain('data-activity-scope="project"');
+  });
+
+  it("hides activity from a previous project", () => {
+    seedLive();
+    store.current.activity.projectId = PROJECT_B;
+    store.current.activity.events = [{ id: "ev_other", at: "now", agentName: "Worker", kind: "system", text: "Other project event" }];
+    const markup = renderOffice();
+    expect(markup).toContain("Activity unavailable");
+    expect(markup).not.toContain("Other project event");
   });
 });

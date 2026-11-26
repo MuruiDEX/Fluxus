@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { liveApiEnv, liveBackendDirectory } from "./e2e/live-env";
 
 /**
  * LIVE E2E (Stage 9) — real backend + real Postgres, no mocks.
@@ -37,7 +38,10 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:3000",
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [{
+    name: "chromium",
+    use: { ...devices["Desktop Chrome"], channel: process.env.FLUXUS_E2E_CHROME_CHANNEL },
+  }],
   webServer: [
     {
       command: "node e2e/llm-stub.mjs --port 8099",
@@ -49,21 +53,17 @@ export default defineConfig({
       command: "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000",
       url: "http://127.0.0.1:8000/api/v1/health",
       timeout: 120_000,
-      cwd: "../backend",
-      env: {
-        APP_DATABASE_URL: "postgresql+asyncpg://muse:muse@127.0.0.1:5432/muse",
-        APP_LLM_PROVIDER: "openai_compat",
-        APP_LLM_API_KEY: "e2e-dummy-key",
-        APP_LLM_BASE_URL: "http://127.0.0.1:8099",
-        APP_LLM_MODEL: "e2e-stub",
-        // Stage 16: a budgeted project (ai_budget>0) fails closed without a
-        // price. Price the deterministic stub so budgeted runs execute (and
-        // accrue a confirmed cost) exactly as a real priced provider would.
-        APP_USAGE_TARIFFS_JSON:
-          '[{"provider":"openai_compat","model":"e2e-stub","input_per_1k":"0.01","output_per_1k":"0.03","source":"e2e"}]',
-      },
+      cwd: liveBackendDirectory,
+      env: liveApiEnv,
       // Never reuse: a stale server (wrong DB, old code) would fake results.
       reuseExistingServer: false,
+    },
+    {
+      command: "python -m app.execution.worker",
+      cwd: liveBackendDirectory,
+      env: liveApiEnv,
+      wait: { stdout: /"worker starting"/ },
+      timeout: 60_000,
     },
     {
       command: "npm run start -- --port 3000",

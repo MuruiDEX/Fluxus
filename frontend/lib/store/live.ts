@@ -172,6 +172,15 @@ async function runRefresh<T extends object>(
 
 const LIVE_PAGE_LIMIT = 200;
 
+// Keep graph selector inputs stable on an unchanged quiet refresh. These
+// domain rows are plain JSON values produced in a fixed order by the mappers.
+function keepUnchangedRows<T>(previous: T[], next: T[]): T[] {
+  return previous.length === next.length &&
+    next.every((row, index) => JSON.stringify(row) === JSON.stringify(previous[index]))
+    ? previous
+    : next;
+}
+
 /**
  * Fetch every page of a list into a local collection. Nothing is published
  * until total/progress metadata proves the collection is complete.
@@ -358,7 +367,7 @@ export const useLiveProjects = create<LiveProjectsState>((set) => ({
         );
         return {
           status: "ready" as const,
-          projects: complete.items.map(toDomainProject),
+          projects: keepUnchangedRows(useLiveProjects.getState().projects, complete.items.map(toDomainProject)),
           total: complete.total,
           error: null,
         };
@@ -544,7 +553,11 @@ export const useLiveTasks = create<LiveTasksState>((set) => ({
           (task) => task.id,
           signal,
         );
-        return { status: "ready" as const, tasks: complete.items.map(toDomainTask), error: null };
+        return {
+          status: "ready" as const,
+          tasks: keepUnchangedRows(useLiveTasks.getState().tasks, complete.items.map(toDomainTask)),
+          error: null,
+        };
       },
     );
   },
@@ -726,7 +739,7 @@ export const useLiveApprovals = create<LiveApprovalsState>((set) => ({
         const page = await apiListApprovals(businessId, { limit: 200 }, { signal });
         return {
           status: "ready" as const,
-          approvals: page.items.map(toDomainApproval),
+          approvals: keepUnchangedRows(useLiveApprovals.getState().approvals, page.items.map(toDomainApproval)),
           total: page.total,
           error: null,
         };
@@ -1014,7 +1027,7 @@ export const useLiveAgentsList = create<LiveAgentsListState>((set) => ({
         );
         return {
           status: "ready" as const,
-          agents: complete.items.map(toDomainAgent),
+          agents: keepUnchangedRows(useLiveAgentsList.getState().agents, complete.items.map(toDomainAgent)),
           total: complete.total,
           error: null,
         };

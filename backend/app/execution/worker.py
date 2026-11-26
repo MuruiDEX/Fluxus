@@ -2,8 +2,11 @@
 
 import asyncio
 import signal
+import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -15,6 +18,7 @@ from app.persistence.engine import create_engine_from_url, session_factory
 from app.usage.pricing import configure_tariffs
 
 log = get_logger(__name__)
+HEARTBEAT_FILE = Path("/tmp/fluxus-worker-heartbeat")
 
 
 @dataclass
@@ -63,8 +67,12 @@ async def _lane(
         await _sleep_until_stopped(stopping, delay)
 
 
-async def _heartbeat(lanes: list[LaneStatus], stopping: asyncio.Event) -> None:
+async def _heartbeat(
+    lanes: list[LaneStatus], stopping: asyncio.Event, heartbeat_file: Path | None
+) -> None:
     while not stopping.is_set():
+        if heartbeat_file is not None and any(lane.failures == 0 for lane in lanes):
+            heartbeat_file.touch()
         log.info(
             "worker heartbeat",
             extra={
@@ -85,13 +93,14 @@ async def serve(
     stopping: asyncio.Event,
     *,
     provider_factory: Callable[[Settings], LlmProvider] = create_provider,
+    heartbeat_file: Path | None = None,
 ) -> None:
     statuses = [LaneStatus() for _ in range(settings.execution_worker_concurrency)]
     lanes = [
         asyncio.create_task(_lane(factory, settings, provider_factory, stopping, status))
         for status in statuses
     ]
-    heartbeat = asyncio.create_task(_heartbeat(statuses, stopping))
+    heartbeat = asyncio.create_task(_heartbeat(statuses, stopping, heartbeat_file))
     try:
         await stopping.wait()
     finally:
@@ -137,7 +146,12 @@ async def _main(settings: Settings) -> None:
     previous = {sig: signal.signal(sig, request_stop) for sig in signals}
     try:
         log.info("worker starting", extra={"context": {"version": settings.version}})
-        await serve(session_factory(engine), settings, stopping)
+        await serve(
+            session_factory(engine),
+            settings,
+            stopping,
+            heartbeat_file=HEARTBEAT_FILE if sys.platform != "win32" else None,
+        )
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
@@ -145,6 +159,12 @@ async def _main(settings: Settings) -> None:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--healthcheck"]:
+        try:
+            healthy = time.time() - HEARTBEAT_FILE.stat().st_mtime < 75
+        except OSError:
+            healthy = False
+        raise SystemExit(0 if healthy else 1)
     configure_logging()
     try:
         settings = get_settings()

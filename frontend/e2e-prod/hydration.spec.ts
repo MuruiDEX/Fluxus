@@ -22,7 +22,7 @@ test("production Home hydrates without console warnings", async ({ page }) => {
   });
 
   await page.goto("/");
-  await expect(page.getByText(/Good morning/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Welcome back/i })).toBeVisible();
 
   // The dev-only engine hook must not exist in a production bundle.
   expect(

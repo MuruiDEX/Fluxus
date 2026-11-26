@@ -1,5 +1,7 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { OfficeGraph } from "./OfficeGraph";
+import type { ApiActiveAttempt } from "@/lib/api";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -22,6 +24,7 @@ import { Card } from "@/components/system/ui";
 import { cn } from "@/lib/cn";
 import type {
   WorkflowAgentAvailability,
+  WorkflowActivity,
   WorkflowApprovals,
   WorkflowBrain,
   WorkflowGoal,
@@ -43,9 +46,11 @@ import type {
  * reads stores, calls APIs, classifies tasks, or mutates project state.
  */
 export interface WorkflowViewProps {
+  readonly activeAttempts?: readonly ApiActiveAttempt[];
   readonly model: WorkflowModel;
   readonly className?: string;
   readonly runStatus?: ReactNode;
+  readonly operations?: ReactNode;
 }
 
 const STAGE_ACCENTS: Record<WorkflowStage["key"], string> = {
@@ -86,27 +91,20 @@ function StageLink({
 }
 
 function StageCard({
-  index,
   title,
   icon: Icon,
   accent,
   children,
 }: {
-  index: number;
   title: string;
   icon: typeof Target;
   accent: string;
   children: ReactNode;
 }) {
   return (
-    <Card className={cn("flex min-w-0 flex-1 flex-col border-t-2 p-3.5", accent)}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-surface-sunken text-micro font-bold tabular-nums text-fg-muted">
-          {String(index + 1).padStart(2, "0")}
-        </span>
-        <Icon aria-hidden="true" className="h-4 w-4 text-fg-subtle" />
-      </div>
-      <h3 className="mt-2 text-label font-bold uppercase tracking-wide text-fg-muted">
+    <Card className={cn("flux-panel flex min-w-0 flex-1 flex-col border-t-2 p-3.5", accent)}>
+      <h3 className="flex items-center gap-2 text-label font-bold uppercase tracking-wide text-fg-muted">
+        <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-brand" />
         {title}
       </h3>
       <div className="mt-1.5 flex flex-1 flex-col text-body-sm text-fg">
@@ -302,12 +300,11 @@ function BrainStage({ brain }: { brain: WorkflowBrain }) {
   );
 }
 
-function renderStage(stage: WorkflowStage, model: WorkflowModel, index: number) {
+function renderStage(stage: WorkflowStage, model: WorkflowModel) {
   switch (stage.key) {
     case "goal":
       return (
         <StageCard
-          index={index}
           title="Goal"
           icon={Target}
           accent={STAGE_ACCENTS.goal}
@@ -318,7 +315,6 @@ function renderStage(stage: WorkflowStage, model: WorkflowModel, index: number) 
     case "team_lead":
       return (
         <StageCard
-          index={index}
           title="Team Lead"
           icon={Users}
           accent={STAGE_ACCENTS.team_lead}
@@ -329,7 +325,6 @@ function renderStage(stage: WorkflowStage, model: WorkflowModel, index: number) 
     case "parallel_work":
       return (
         <StageCard
-          index={index}
           title="Parallel work"
           icon={Layers}
           accent={STAGE_ACCENTS.parallel_work}
@@ -340,7 +335,6 @@ function renderStage(stage: WorkflowStage, model: WorkflowModel, index: number) 
     case "approvals":
       return (
         <StageCard
-          index={index}
           title="Approvals"
           icon={CheckCircle2}
           accent={STAGE_ACCENTS.approvals}
@@ -351,7 +345,6 @@ function renderStage(stage: WorkflowStage, model: WorkflowModel, index: number) 
     case "review":
       return (
         <StageCard
-          index={index}
           title="Review"
           icon={Eye}
           accent={STAGE_ACCENTS.review}
@@ -362,7 +355,6 @@ function renderStage(stage: WorkflowStage, model: WorkflowModel, index: number) 
     case "brain":
       return (
         <StageCard
-          index={index}
           title="Brain"
           icon={Brain}
           accent={STAGE_ACCENTS.brain}
@@ -373,7 +365,7 @@ function renderStage(stage: WorkflowStage, model: WorkflowModel, index: number) 
   }
 }
 
-function WorkflowSpine({ model, runStatus }: { model: WorkflowModel; runStatus?: ReactNode }) {
+const WorkflowSpine = memo(function WorkflowSpine({ model }: { model: WorkflowModel }) {
   return (
     <section aria-labelledby="workflow-spine-title">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -388,7 +380,6 @@ function WorkflowSpine({ model, runStatus }: { model: WorkflowModel; runStatus?:
             Goal → Team Lead → Parallel work → Approvals → Review → Brain
           </p>
         </div>
-        {runStatus || <Badge tone="neutral">Read-only office view</Badge>}
       </div>
       <ol
         aria-label="Workflow stages from Goal to Brain"
@@ -400,7 +391,7 @@ function WorkflowSpine({ model, runStatus }: { model: WorkflowModel; runStatus?:
             data-stage={stage.key}
             className="flex min-w-0 flex-col lg:min-w-[190px] lg:flex-1 lg:flex-row lg:items-stretch"
           >
-            {renderStage(stage, model, index)}
+            {renderStage(stage, model)}
             {index < model.stages.length - 1 && (
               <>
                 <span
@@ -422,7 +413,7 @@ function WorkflowSpine({ model, runStatus }: { model: WorkflowModel; runStatus?:
       </ol>
     </section>
   );
-}
+});
 
 function gateBadge(view: WorkflowTaskView): {
   label: string;
@@ -481,9 +472,11 @@ function formatGate(view: WorkflowTaskView) {
 function TaskCard({
   view,
   agentsAvailability,
+  openDependency,
 }: {
   view: WorkflowTaskView;
   agentsAvailability: WorkflowAgentAvailability;
+  openDependency: (id: string) => void;
 }) {
   const gate = gateBadge(view);
   const showNote =
@@ -493,10 +486,12 @@ function TaskCard({
       view.lane === "waiting_user");
 
   return (
-    <li data-task-id={view.task.id} data-task-view-key={view.viewKey}>
-      <article className="rounded-control border border-line bg-surface p-3 shadow-card">
+    <li id={`office-task-${view.viewKey}`} tabIndex={-1} className="scroll-m-4 rounded-control" data-task-id={view.task.id} data-task-view-key={view.viewKey}>
+      <article className={cn("rounded-control border border-line bg-surface p-3 shadow-card",
+        view.lane === "running" && "border-info-line",
+        view.lane === "attention" && "border-danger-line")}>
         <div className="flex items-start justify-between gap-2">
-          <h4 className="min-w-0 text-body-sm font-semibold leading-snug text-fg">
+          <h4 className="min-w-0 break-words text-body-sm font-semibold leading-snug text-fg">
             {view.task.title}
           </h4>
           {view.knownStatus ? (
@@ -545,6 +540,9 @@ function TaskCard({
             <span>{view.note}</span>
           </p>
         )}
+        {view.knownStatus === "completed" && view.task.summary && (
+          <p className="mt-2 line-clamp-3 break-words text-caption text-fg-muted">{view.task.summary}</p>
+        )}
 
         <details className="mt-2 border-t border-line-subtle pt-2">
           <summary className="cursor-pointer text-caption font-semibold text-brand">
@@ -564,7 +562,9 @@ function TaskCard({
               <dt className="text-fg-subtle">Owner</dt>
               <dd className="text-fg-muted">
                 {view.owner
-                  ? `${view.owner.name} · ${view.owner.role}`
+                  ? <Link href={`/agents/${encodeURIComponent(view.owner.id)}`} className="text-brand underline">
+                      {view.owner.name} · {view.owner.role}
+                    </Link>
                   : agentsAvailability === "available"
                     ? "Unassigned"
                     : agentsAvailability === "loading"
@@ -574,7 +574,17 @@ function TaskCard({
             </div>
             <div className="grid grid-cols-[86px_1fr] gap-2">
               <dt className="text-fg-subtle">Dependencies</dt>
-              <dd className="text-fg-muted">{formatDependency(view)}</dd>
+              <dd className="min-w-0 break-words text-fg-muted">
+                {formatDependency(view)}
+                {view.waitingOn.some((dep) => dep.loaded) && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {view.waitingOn.filter((dep) => dep.loaded).map((dep) => (
+                      <button key={dep.id} type="button" onClick={() => openDependency(dep.id)}
+                        className="office-tab px-2">Open {dep.title ?? dep.id}</button>
+                    ))}
+                  </div>
+                )}
+              </dd>
             </div>
             <div className="grid grid-cols-[86px_1fr] gap-2">
               <dt className="text-fg-subtle">Approval</dt>
@@ -596,9 +606,11 @@ function TaskCard({
 function LaneBlock({
   lane,
   agentsAvailability,
+  openDependency,
 }: {
   lane: WorkflowLane;
   agentsAvailability: WorkflowAgentAvailability;
+  openDependency: (id: string) => void;
 }) {
   const secondary = lane.kind === "secondary";
   return (
@@ -630,6 +642,7 @@ function LaneBlock({
                 key={view.viewKey}
                 view={view}
                 agentsAvailability={agentsAvailability}
+                openDependency={openDependency}
               />
             ))}
           </ul>
@@ -639,15 +652,48 @@ function LaneBlock({
   );
 }
 
-function LaneBoard({ model }: { model: WorkflowModel }) {
+const LaneBoard = memo(function LaneBoard({ model, activeAttempts }: Pick<WorkflowViewProps, "model" | "activeAttempts">) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const dependency = useRef<string | null>(null);
+  const openDependency = (id: string) => {
+    const key = model.tasks.find(({ task }) => task.id === id)?.viewKey;
+    if (!key) return;
+    if (selected === null) {
+      document.getElementById(`office-task-${key}`)?.focus();
+    } else {
+      dependency.current = key;
+      setSelected(null);
+    }
+  };
+  useEffect(() => {
+    if (!dependency.current || selected !== null) return;
+    document.getElementById(`office-task-${dependency.current}`)?.focus();
+    dependency.current = null;
+  }, [selected]);
   const agentsAvailability = model.agentsAvailability;
-  const primary = model.lanes.filter((lane) => lane.kind === "primary");
-  const secondary = model.lanes.filter(
+  const branches = new Map<string, { owner: NonNullable<WorkflowTaskView["owner"]>; count: number; active: boolean }>();
+  for (const view of model.tasks) {
+    if (!view.owner) continue;
+    const branch = branches.get(view.owner.id);
+    branches.set(view.owner.id, {
+      owner: view.owner,
+      count: (branch?.count ?? 0) + 1,
+      active: activeAttempts
+        ? activeAttempts.some(attempt => attempt.agentId === view.owner?.id)
+        : Boolean(branch?.active || view.lane === "running"),
+    });
+  }
+  const agentId = selected && branches.has(selected) ? selected : null;
+  const lanes = agentId === null ? model.lanes : model.lanes.map((lane) => ({
+    ...lane, tasks: lane.tasks.filter((view) => view.owner?.id === agentId),
+  }));
+  const primary = lanes.filter((lane) => lane.kind === "primary");
+  const secondary = lanes.filter(
     (lane) => lane.kind === "secondary" && lane.tasks.length > 0,
   );
 
   return (
-    <section aria-labelledby="workflow-parallel-title">
+    <section id="office-task-lanes" aria-labelledby="workflow-parallel-title" className="min-w-0 scroll-mt-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2
@@ -657,20 +703,38 @@ function LaneBoard({ model }: { model: WorkflowModel }) {
             Parallel work
           </h2>
           <p className="mt-0.5 text-caption text-fg-muted">
-            Four primary lanes, plus Ready and Needs attention only when they
-            contain work. Every task appears exactly once.
+            Follow assignments and dependency states across the project.
           </p>
         </div>
         <Badge tone="neutral">
-          {model.counts.total} task{model.counts.total === 1 ? "" : "s"}
+          {agentId === null ? model.counts.total : branches.get(agentId)?.count} assigned / {model.counts.total} total
         </Badge>
       </div>
-      <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {branches.size > 0 && (
+        <div role="group" aria-label="Filter task lanes by agent" className="mt-3 flex min-w-0 gap-2 overflow-x-auto pb-1 sm:flex-wrap">
+          <button type="button" aria-pressed={agentId === null} onClick={() => setSelected(null)} className="office-agent-node">
+            <Users aria-hidden="true" size={16} /> All tasks
+          </button>
+          {[...branches].map(([id, { owner, count, active }]) => (
+            <button type="button" key={id} aria-pressed={agentId === id} onClick={() => setSelected(id)} className="office-agent-node">
+              <Avatar name={owner.name} hue={owner.avatarHue} size={28} />
+              <span className="min-w-0 text-left">
+                <span className="block break-words font-semibold text-fg">{owner.name}</span>
+                <span className="block break-words text-micro text-fg-muted">{owner.role} · {count} task{count === 1 ? "" : "s"}</span>
+              </span>
+              {active && <span className="office-active-dot" aria-label="Working" role="img" />}
+            </button>
+          ))}
+        </div>
+      )}
+      <OfficeGraph model={model} activeAttempts={activeAttempts} agentId={agentId} clearFilter={() => setSelected(null)} />
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
         {primary.map((lane) => (
           <LaneBlock
             key={lane.key}
             lane={lane}
             agentsAvailability={agentsAvailability}
+            openDependency={openDependency}
           />
         ))}
       </div>
@@ -681,13 +745,14 @@ function LaneBoard({ model }: { model: WorkflowModel }) {
               key={lane.key}
               lane={lane}
               agentsAvailability={agentsAvailability}
+              openDependency={openDependency}
             />
           ))}
         </div>
       )}
     </section>
   );
-}
+});
 
 function ProjectUnavailable({ model }: { model: WorkflowModel }) {
   return (
@@ -787,10 +852,11 @@ function activityDotClass(kind: string): string {
   }
 }
 
-function ActivityPanel({ model }: { model: WorkflowModel }) {
-  const { activity } = model;
-  // A compact provenance summary, not the old full Timeline feed.
-  const recent = activity.preview.slice(0, 4);
+export function OfficeActivity({ activity, demoEvents }: {
+  activity: WorkflowActivity; demoEvents?: WorkflowActivity["preview"];
+}) {
+  const [limit, setLimit] = useState(4);
+  const recent = (demoEvents ?? activity.preview).slice(0, demoEvents ? limit : 4);
   return (
     <section
       aria-labelledby="workflow-activity-title"
@@ -831,7 +897,7 @@ function ActivityPanel({ model }: { model: WorkflowModel }) {
                 {recent.map((event) => (
                   <li
                     key={event.id}
-                    className="flex items-start gap-2 border-b border-line-subtle py-2 text-caption last:border-0"
+                    className="office-activity-row flex items-start gap-2 border-b border-line-subtle py-2 text-caption last:border-0"
                   >
                     <span
                       aria-hidden="true"
@@ -853,6 +919,9 @@ function ActivityPanel({ model }: { model: WorkflowModel }) {
             )}
           </>
         )}
+        {demoEvents && limit < demoEvents.length && <button type="button" className="office-tab mt-2" onClick={() => setLimit(limit + 8)}>
+          Show older simulated activity
+        </button>}
         <Link
           href="/activity"
           className="mt-auto inline-flex items-center gap-1 pt-3 text-caption font-semibold text-brand transition-colors hover:text-brand-hover"
@@ -886,22 +955,31 @@ function Limitations({ model }: { model: WorkflowModel }) {
   );
 }
 
-export function WorkflowView({ model, className, runStatus }: WorkflowViewProps) {
+export function WorkflowView({ model, className, runStatus, operations, activeAttempts }: WorkflowViewProps) {
   const showApprovalQueue =
     model.approvals.state === "available" || model.approvals.state === "empty";
   return (
     <div className={cn("flex flex-col gap-4", className)}>
-      <WorkflowSpine model={model} runStatus={runStatus} />
-      {model.parallelWork.state === "unavailable" ? (
-        <ProjectUnavailable model={model} />
-      ) : (
-        <LaneBoard model={model} />
+      {runStatus ?? (!operations && <Badge className="self-start" tone="neutral">Read-only office view</Badge>)}
+      {operations && model.parallelWork.state !== "unavailable" && (
+        <nav aria-label="Jump within AI Office" className="flex flex-wrap gap-2 xl:hidden">
+          <a href="#office-task-lanes" className="rounded-control border border-line bg-surface px-2.5 py-1.5 text-caption font-semibold text-brand">Agent tasks</a>
+          <a href="#office-operations" className="rounded-control border border-line bg-surface px-2.5 py-1.5 text-caption font-semibold text-brand">Office operations</a>
+        </nav>
       )}
-      <div className={cn("grid gap-3", showApprovalQueue && "lg:grid-cols-2")}>
+      <WorkflowSpine model={model} />
+      <div className={cn("grid min-w-0 gap-4", operations && "xl:grid-cols-[minmax(0,1fr)_minmax(252px,30%)] xl:items-start")}>
+        <div className="flex min-w-0 flex-col gap-4">
+        {model.parallelWork.state === "unavailable" ? (
+          <ProjectUnavailable model={model} />
+        ) : (
+          <LaneBoard key={model.project?.id} model={model} activeAttempts={activeAttempts} />
+        )}
         {showApprovalQueue && (
           <ApprovalQueue approvals={model.approvals} />
         )}
-        <ActivityPanel model={model} />
+        </div>
+        {operations ?? <OfficeActivity activity={model.activity} />}
       </div>
       <Limitations model={model} />
     </div>

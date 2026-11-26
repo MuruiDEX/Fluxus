@@ -64,7 +64,7 @@ export function BusinessSwitcher() {
       title="Select business"
       value={currentBusinessId ?? ""}
       onChange={(e) => selectBusiness(e.target.value)}
-      className="h-9 w-auto max-w-[220px] bg-surface-sunken text-body-sm text-fg"
+      className="h-9 w-auto max-w-[88px] bg-surface-sunken text-body-sm text-fg sm:max-w-[150px] xl:max-w-[220px]"
     >
       {businesses.map((id) => (
         <option key={id} value={id}>

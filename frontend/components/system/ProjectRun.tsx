@@ -51,7 +51,13 @@ export function ProjectRunStatus({ run, tasks, approvals, agents, stale = false 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
         <Badge tone={state.tone}>{state.label}</Badge>
         {stale && <span className="text-warning-fg">Showing last known status</span>}
-        {run.activeTaskId && (
+        {run.activeAttempts !== undefined && (
+          <span className="font-medium text-fg">{run.activeAttempts.length} active {run.activeAttempts.length === 1 ? "attempt" : "attempts"}</span>
+        )}
+        {run.activeAttempts === undefined && run.schedulingMode === "managed" && (
+          <span className="text-fg-muted">Active attempt details unavailable on this server</span>
+        )}
+        {run.activeAttempts === undefined && run.activeTaskId && (
           <span className="min-w-0 font-medium text-fg">
             {active?.title ?? "Active task"}{agent ? ` · ${agent.name}` : ""}
           </span>

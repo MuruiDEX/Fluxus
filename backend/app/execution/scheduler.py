@@ -66,6 +66,7 @@ def select_task(
     approvals: Sequence[Approval],
     actions: list[dict],
     retry: tuple[str, int] | None = None,
+    active: frozenset[str] = frozenset(),
 ) -> Selection:
     """Validate the complete graph and pick the first ready task by ID."""
     nodes = {task.id: task for task in sorted(tasks, key=lambda task: task.id)}
@@ -95,6 +96,15 @@ def select_task(
             state=RunState.NEEDS_ATTENTION, reason="retry_generation_conflict", blocker=retry[0]
         )
     for task in nodes.values() if retry is None else ():
+        if task.id in active:
+            continue
+        if task.status in ("failed", "not_started") and (task.lease_owner or "").startswith(
+            "recovery:"
+        ):
+            # A second recovered branch can outlive the run's previous blocker.
+            return Selection(
+                state=RunState.NEEDS_ATTENTION, reason="retry_required", blocker=task.id
+            )
         if task.status == "failed":
             return Selection(state=RunState.NEEDS_ATTENTION, reason="task_failed", blocker=task.id)
         if task.status == "working" or (
@@ -124,6 +134,8 @@ def select_task(
             if retry is None or retry == (task.id, task.execution_generation):
                 return Selection(task=task)
 
+    if active:
+        return Selection()  # A live prerequisite or sibling can still make progress.
     pending = next((gate for gate in approvals if gate.status == "pending"), None)
     if pending is not None:
         return Selection(
@@ -196,40 +208,50 @@ def _attention(run: ProjectRun, reason: str, blocker: str | None = None) -> None
 
 
 async def _observe_active(
-    session: AsyncSession, run: ProjectRun, now: datetime, settings: Settings
-) -> bool:
-    """Return true only when the recorded attempt completed and was settled."""
-    task_id, generation = run.active_task_id, run.active_task_generation
+    session: AsyncSession,
+    run: ProjectRun,
+    task_id: str,
+    generation: int,
+    now: datetime,
+    settings: Settings,
+) -> str:
+    """Inspect one exact slot under the admission lock. Control state is project-wide."""
     task = await TaskRepository().lock_for_update(session, run.business_id, task_id)
-    expected_generation = run.recovered_task_generation or generation
+    primary = task_id == run.active_task_id
+    recovered_generation = (
+        run.recovered_task_generation if primary else run.second_recovered_generation
+    )
+    expected_generation = recovered_generation or generation
     if (
         task is None
         or task.project_id != run.project_id
         or task.execution_generation != expected_generation
     ):
         _attention(run, "task_generation_mismatch", task_id)
-        return False
+        return "blocked"
     if task.status == "working":
         if (
-            run.recovered_task_generation is not None
+            recovered_generation is not None
             or lease_state(task) != LEASE_COMPLETE
             or task.lease_expires_at > task.lease_deadline_at
         ):
             _attention(run, "inconsistent_lease", task_id)
-            return False
+            return "blocked"
         if task.lease_expires_at > now:
-            run.next_check_at = now + _SCAN_DELAY
-            return False
+            return "live"
         outcome = await recover_task_transaction(
             session, run.business_id, run.project_id, task_id, settings
         )
         if outcome.outcome != RECOVERED:
             if outcome.reason == "lease_active":
-                run.next_check_at = now + _SCAN_DELAY
-            else:
-                _attention(run, outcome.reason or "lease_recovery_required", task_id)
-            return False
-        run.recovered_task_generation = outcome.generation
+                return "live"
+            _attention(run, outcome.reason or "lease_recovery_required", task_id)
+            return "blocked"
+        recovered_generation = outcome.generation
+        if primary:
+            run.recovered_task_generation = outcome.generation
+        else:
+            run.second_recovered_generation = outcome.generation
         await session.refresh(task)
     statuses = (
         await session.scalars(
@@ -246,14 +268,12 @@ async def _observe_active(
     reservation = statuses[0] if len(statuses) == 1 else None
     if reservation not in ("consumed", "released", "reconciled"):
         _attention(run, "ambiguous_execution", task_id)
-        return False
+        return "blocked"
     if task.status == "completed" and reservation != "consumed":
         _attention(run, "execution_settlement_mismatch", task_id)
-        return False
-    recovered = run.recovered_task_generation is not None
-    run.recovered_task_generation = None
-    run.active_task_id = None
-    run.active_task_generation = None
+        return "blocked"
+    recovered = recovered_generation is not None
+    run.release_attempt(task_id)
     if task.status != "completed":
         reason = (
             "retry_required"
@@ -261,9 +281,8 @@ async def _observe_active(
             else ("task_failed" if task.status == "failed" else "attempt_interrupted")
         )
         _attention(run, reason, task_id)
-        return False
-    run.next_check_at = now if run.state in _RUNNABLE_STATES else None
-    return True
+        return "blocked"
+    return "settled"
 
 
 async def prepare_candidate(
@@ -276,20 +295,29 @@ async def prepare_candidate(
         if run is None:
             return None
         now = await _now(session)
-        if run.active_task_id is not None and not await _observe_active(
-            session, run, now, settings or get_settings()
-        ):
-            return None
-        if run.state not in _RUNNABLE_STATES:
+        settings = settings or get_settings()
+        live = {}
+        for task_id, generation in run.active_attempts().items():
+            outcome = await _observe_active(session, run, task_id, generation, now, settings)
+            if outcome == "live":
+                live[task_id] = generation
+        run.next_check_at = now + _SCAN_DELAY if live else None
+        if run.state not in _RUNNABLE_STATES or len(live) >= settings.max_active_tasks_per_project:
             return None
         if not await MembershipRepository().has_access(
             session, run.authorizing_user_id, run.business_id
         ):
             _attention(run, "access_revoked")
+            if live:
+                run.next_check_at = now + _SCAN_DELAY
             return None
-        unresolved = await unresolved_task_hold(session, scope.business_id, scope.project_id)
+        unresolved = await unresolved_task_hold(
+            session, scope.business_id, scope.project_id, active_attempts=live
+        )
         if unresolved is not None:
             _attention(run, "ambiguous_execution", unresolved)
+            if live:
+                run.next_check_at = now + _SCAN_DELAY
             return None
 
         tasks = await TaskRepository().list_for_project(
@@ -314,8 +342,12 @@ async def prepare_candidate(
             if run.retry_task_id is not None
             else None
         )
-        selection = select_task(tasks, edges, approvals, actions, retry)
-        _record(run, selection, now + _SCAN_DELAY if selection.state in _RUNNABLE_STATES else None)
+        selection = select_task(tasks, edges, approvals, actions, retry, frozenset(live))
+        _record(
+            run,
+            selection,
+            now + _SCAN_DELAY if live or selection.state in _RUNNABLE_STATES else None,
+        )
         if selection.task is None:
             return None
         return Candidate(scope, run.version, selection.task.id, selection.task.execution_generation)
@@ -331,12 +363,18 @@ async def _finish_candidate(
         run = await _lock_run(session, candidate.scope)
         if run is None:
             return
-        if run.active_task_id is not None:
-            if (run.active_task_id, run.active_task_generation) == (
-                candidate.task_id,
-                candidate.generation + 1,
-            ):
-                await _observe_active(session, run, await _now(session), settings)
+        generation = run.active_attempts().get(candidate.task_id)
+        if generation == candidate.generation + 1:
+            now = await _now(session)
+            outcome = await _observe_active(
+                session, run, candidate.task_id, generation, now, settings
+            )
+            if outcome == "live":
+                run.next_check_at = now + _SCAN_DELAY
+            elif any(task_id != candidate.task_id for task_id in run.active_attempts()):
+                run.next_check_at = now
+            elif outcome == "settled":
+                run.next_check_at = now if run.state in _RUNNABLE_STATES else None
             return
         if (
             run.state != RunState.RUNNING
@@ -348,6 +386,8 @@ async def _finish_candidate(
         task = await TaskRepository().get(session, run.business_id, candidate.task_id)
         if task is not None and task.execution_generation == candidate.generation:
             _attention(run, result.error_code or "execution_refused", task.id)
+            if run.active_task_id is not None:
+                run.next_check_at = await _now(session)
 
 
 async def run_once(

@@ -113,8 +113,7 @@ test.describe.serial("LIVE intake to Brain", () => {
   });
 
   test("execution runs, gate approves, finalize reports to Brain", async ({ page }) => {
-    // Leaving the project stops the browser driver. The project list links
-    // directly to the project, and the server restores its workflow.
+    // The project list links directly to the server-persisted workflow.
     await page.goto("/projects/new");
     await expect(page.getByText("What do you want to accomplish?")).toBeVisible({
       timeout: 30_000,
@@ -139,13 +138,12 @@ test.describe.serial("LIVE intake to Brain", () => {
     };
     await reopenFromProjectList();
 
-    await page.getByTestId("plan-driver").getByRole("button", { name: "Start" }).click();
+    const execution = page.getByRole("region", { name: "Project execution" });
+    await execution.getByRole("button", { name: "Start", exact: true }).click();
     // First task runs; the gated one parks for approval.
-    await expect(page.getByText(/Waiting for approval/)).toBeVisible({ timeout: 120_000 });
+    await expect(execution.getByText("Waiting for approval", { exact: true })).toBeVisible({ timeout: 120_000 });
     await reopenFromProjectList();
-    await expect(page.getByTestId("plan-driver").getByText(/Waiting for approval/)).toBeVisible();
-    // Direct navigation (the sidebar badge renames the link): leaving stops
-    // the driver by design; we resume explicitly after deciding.
+    await expect(execution.getByText("Waiting for approval", { exact: true })).toBeVisible();
     await page.goto("/approvals");
     const cards = liveCard(page, "Approve intake slice");
     await expect(cards.first()).toBeVisible({ timeout: 30_000 });
@@ -172,9 +170,8 @@ test.describe.serial("LIVE intake to Brain", () => {
       timeout: 30_000,
     });
 
-    // Returning reloads the page (fresh store): start again explicitly.
+    // Returning reloads the page while the worker continues from the decision.
     await reopenFromProjectList();
-    await page.getByTestId("plan-driver").getByRole("button", { name: /Start|Resume/ }).click();
     await expect(page.getByRole("button", { name: "Finalize brief" })).toBeVisible({
       timeout: 180_000,
     });

@@ -191,6 +191,7 @@ async def task_result(ctx: CapabilityContext, arguments: dict[str, Any]) -> Capa
     return CapabilityResult(
         capability="task.result",
         ok=True,
+        observed_source_task_id=task.id if task.status == TaskStatus.COMPLETED.value else None,
         data={
             "id": task.id,
             "title": text_limit(task.title, 300),
@@ -370,6 +371,7 @@ async def delegate_task(ctx: CapabilityContext, arguments: dict[str, Any]) -> Ca
     return CapabilityResult(
         capability="task.delegate",
         ok=True,
+        observed_recipient_agent_id=owner.id,
         data={
             "taskId": task.id,
             "approvalId": approval.id,

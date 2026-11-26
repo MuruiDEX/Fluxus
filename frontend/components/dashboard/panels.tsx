@@ -16,7 +16,8 @@ import {
   ListChecks,
   Megaphone,
   Palette,
-  PlusCircle,
+  Plug,
+  Search,
   Settings2,
   ShoppingBag,
   Sparkles,
@@ -25,7 +26,7 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import { Avatar, Badge, ProgressBar, TaskStatusBadge } from "@/components/system/badges";
+import { Avatar, ProgressBar, TaskStatusBadge } from "@/components/system/badges";
 import { Card, Skeleton } from "@/components/system/ui";
 import { cn } from "@/lib/cn";
 import { goalHref } from "@/lib/intake-goal";
@@ -45,24 +46,20 @@ const money = (value: number) =>
   `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function SectionHeading({
+  id,
   title,
-  sub,
   action,
   live,
 }: {
+  id: string;
   title: string;
-  sub?: string;
   action?: { href: string; label: string };
   live?: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-2">
       <div className="min-w-0">
-        <h2 className="flex items-center gap-2 text-heading-sm font-bold tracking-tight text-fg">
-          <span
-            aria-hidden="true"
-            className="h-3.5 w-[2.5px] shrink-0 rounded-full bg-gradient-to-b from-brand-solid to-accent"
-          />
+        <h2 id={id} className="flex items-center gap-2 text-heading-sm font-semibold tracking-tight text-fg">
           {title}
           {live && (
             <span className="inline-flex items-center gap-1 rounded-full border border-success-line bg-success-soft px-1.5 py-0.5 text-micro font-semibold uppercase tracking-wide text-success-fg">
@@ -71,7 +68,6 @@ function SectionHeading({
             </span>
           )}
         </h2>
-        {sub && <p className="mt-0.5 text-caption text-fg-muted">{sub}</p>}
       </div>
       {action && (
         <Link
@@ -109,13 +105,9 @@ function StatTile({
   }[tone];
 
   return (
-    <Card className="flux-stat group p-4">
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-12 -top-14 h-32 w-32 rounded-full bg-accent/10 blur-2xl transition-opacity duration-300 group-hover:opacity-80"
-      />
+    <Card className="flux-stat dashboard-stat">
       <div className="relative flex items-start justify-between gap-2">
-        <p className="mt-1 text-heading-lg font-bold tabular-nums tracking-tight text-fg">
+        <p className="dashboard-stat-value">
           {value}
         </p>
         <span
@@ -135,22 +127,22 @@ function StatTile({
 }
 
 export function SystemOverview({
-  mode,
   agents,
   tasks,
   approvals,
   spend,
   agentsState = "ready",
   tasksState = "ready",
+  approvalsState = "ready",
   spendState = "ready",
 }: {
-  mode: DashboardMode;
   agents: Agent[];
   tasks: Task[];
   approvals: Approval[];
   spend: SpendSummary | null;
   agentsState?: DataState;
   tasksState?: DataState;
+  approvalsState?: DataState;
   spendState?: DataState;
 }) {
   const hired = agents.filter((agent) => agent.hired);
@@ -162,63 +154,18 @@ export function SystemOverview({
   );
   const completedTasks = tasks.filter((task) => task.status === "completed");
   const pendingApprovals = approvals.filter((approval) => approval.status === "pending");
-  const failedTasks = tasks.filter((task) => task.status === "failed");
-  const degraded = agentsState === "error" || tasksState === "error" || spendState === "error";
-
-  const statusLabel = degraded
-    ? "Degraded"
-    : pendingApprovals.length > 0
-      ? "Needs approval"
-      : mode === "demo"
-        ? "Demo running"
-        : "Operational";
-  const statusTone = degraded ? "danger" : pendingApprovals.length > 0 ? "warning" : "success";
-
   return (
     <section aria-labelledby="overview-title">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2
-            id="overview-title"
-            className="flex items-center gap-2 text-heading-sm font-bold tracking-tight text-fg"
-          >
-            <span
-              aria-hidden="true"
-              className="h-3.5 w-[2.5px] shrink-0 rounded-full bg-gradient-to-b from-brand-solid to-accent"
-            />
-            System overview
-          </h2>
-          <p className="mt-0.5 text-caption text-fg-muted">
-            Real counts from the {mode === "live" ? "connected server" : "demo dataset"} — no
-            estimates.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {failedTasks.length > 0 && (
-            <Badge tone="danger">
-              <CircleAlert aria-hidden="true" className="h-3 w-3" />
-              {failedTasks.length} error{failedTasks.length === 1 ? "" : "s"}
-            </Badge>
-          )}
-          <Badge tone={statusTone}>
-            <span
-              aria-hidden="true"
-              className={cn("h-1.5 w-1.5 rounded-full bg-current", !degraded && "animate-pulse-dot")}
-            />
-            {statusLabel}
-          </Badge>
-        </div>
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <h2 id="overview-title" className="sr-only">Workspace overview</h2>
+      <div className="dashboard-stats">
         <StatTile
           icon={Bot}
           label="Active agents"
-          value={agentsState === "error" ? "—" : agentsState === "loading" ? "…" : String(activeAgents.length)}
+          value={agentsState === "error" ? "—" : agentsState !== "ready" ? "…" : String(activeAgents.length)}
           hint={
             agentsState === "error"
               ? "Team data unavailable"
-              : `${hired.length} hired · ${agents.length - hired.length} available in marketplace`
+              : agentsState !== "ready" ? "Loading team" : `${hired.length} hired · ${agents.length - hired.length} available`
           }
           tone="brand"
         >
@@ -239,23 +186,23 @@ export function SystemOverview({
         <StatTile
           icon={ListChecks}
           label="Open tasks"
-          value={tasksState === "error" ? "—" : tasksState === "loading" ? "…" : String(openTasks.length)}
+          value={tasksState === "error" ? "—" : tasksState !== "ready" ? "…" : String(openTasks.length)}
           hint={
             tasksState === "error"
               ? "Task data unavailable"
-              : `${completedTasks.length} completed · ${tasks.length} total`
+              : tasksState !== "ready" ? "Loading tasks" : `${completedTasks.length} completed · ${tasks.length} total`
           }
           tone="accent"
         >
-          <div className="flex items-center gap-2">
+          {tasksState === "ready" && tasks.length > 0 && <div className="flex items-center gap-2">
             <ProgressBar
               value={tasks.length === 0 ? 0 : (completedTasks.length / tasks.length) * 100}
               className="h-1"
             />
             <span className="shrink-0 text-micro tabular-nums text-fg-subtle">
-              {tasks.length === 0 ? "0%" : `${Math.round((completedTasks.length / tasks.length) * 100)}%`}
+              {Math.round((completedTasks.length / tasks.length) * 100)}%
             </span>
-          </div>
+          </div>}
         </StatTile>
 
         <StatTile
@@ -264,7 +211,7 @@ export function SystemOverview({
           value={
             spendState === "error"
               ? "—"
-              : spendState === "loading"
+              : spendState !== "ready"
                 ? "…"
                 : spend
                   ? money(spend.amount)
@@ -284,9 +231,9 @@ export function SystemOverview({
               value={Math.min(100, (spend.amount / spend.budget) * 100)}
               className="h-1"
             />
-          ) : (
+          ) : Boolean(spend?.unknownCount) && (
             <p className="text-micro text-fg-subtle">
-              {spend?.unknownCount ? `${spend.unknownCount} unpriced calls` : "Server-reported cost"}
+              {spend?.unknownCount} unpriced calls
             </p>
           )}
         </StatTile>
@@ -295,10 +242,12 @@ export function SystemOverview({
           icon={CheckCircle2}
           label="Completed tasks"
           value={
-            tasksState === "error" ? "—" : tasksState === "loading" ? "…" : String(completedTasks.length)
+            tasksState === "error" ? "—" : tasksState !== "ready" ? "…" : String(completedTasks.length)
           }
           hint={
-            pendingApprovals.length > 0
+            approvalsState === "error" ? "Approval data unavailable"
+              : approvalsState !== "ready" ? "Loading approvals"
+              : pendingApprovals.length > 0
               ? `${pendingApprovals.length} approval${pendingApprovals.length === 1 ? "" : "s"} waiting on you`
               : "Nothing waiting on you"
           }
@@ -363,16 +312,12 @@ export function OperationsPanel({
   return (
     <section aria-labelledby="operations-title" className="min-w-0">
       <Card className="flux-panel relative flex h-full flex-col overflow-hidden p-4 sm:p-5">
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-accent/10 blur-3xl"
-        />
         <div className="relative">
           <SectionHeading
             title="AI Operations"
-            sub="Running work, owners and execution progress."
+            id="operations-title"
             action={{ href: "/office", label: "Open AI Office" }}
-            live={mode === "live"}
+            live={mode === "live" && state === "ready"}
           />
         </div>
 
@@ -505,10 +450,8 @@ export function OperationsPanel({
 interface DepartmentConfig {
   id: string;
   name: string;
-  focus: string;
   href: string;
   icon: typeof Megaphone;
-  bounded?: boolean;
   planned: boolean;
   roles: RegExp;
   tone: string;
@@ -518,7 +461,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "marketing",
     name: "Marketing",
-    focus: "Growth & content",
     href: "/marketing",
     icon: Megaphone,
     planned: true,
@@ -528,7 +470,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "sales",
     name: "Sales",
-    focus: "Pipeline & revenue",
     href: "/crm",
     icon: Users,
     planned: true,
@@ -538,7 +479,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "finance",
     name: "Finance",
-    focus: "Budget & forecast",
     href: "/finance",
     icon: Wallet,
     planned: true,
@@ -548,7 +488,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "engineering",
     name: "Engineering",
-    focus: "Build & deploy",
     href: "/projects",
     icon: Code2,
     planned: false,
@@ -558,7 +497,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "creative",
     name: "Creative",
-    focus: "Design & media",
     href: "/brand",
     icon: Palette,
     planned: true,
@@ -568,7 +506,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "operations",
     name: "Operations",
-    focus: "Workflow & delivery",
     href: "/office",
     icon: Settings2,
     planned: false,
@@ -578,7 +515,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "hr",
     name: "HR",
-    focus: "Talent & agents",
     href: "/agents",
     icon: UserPlus,
     planned: false,
@@ -588,7 +524,6 @@ const DEPARTMENTS: DepartmentConfig[] = [
   {
     id: "customer-success",
     name: "Customer Success",
-    focus: "Customers & support",
     href: "/customers",
     icon: HeartHandshake,
     planned: true,
@@ -611,10 +546,10 @@ export function DepartmentsPanel({
       <Card className="flux-panel flex h-full flex-col p-4 sm:p-5">
         <SectionHeading
           title="AI Departments"
-          sub="Each card opens the closest workspace. Planned surfaces are marked."
+          id="departments-title"
           action={{ href: "/departments", label: "Manage" }}
         />
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="dashboard-departments mt-3 grid grid-cols-2 gap-2">
           {DEPARTMENTS.map((department) => {
             const Icon = department.icon;
             const matched = hired.filter((agent) => department.roles.test(agent.role)).length;
@@ -642,10 +577,9 @@ export function DepartmentsPanel({
                     title={department.planned ? "Planned surface" : "Operational workspace"}
                   />
                 </div>
-                <p className="mt-2 truncate text-caption font-bold text-fg">{department.name}</p>
-                <p className="truncate text-micro text-fg-subtle">{department.focus}</p>
+                <p className="mt-1.5 text-caption font-semibold leading-tight text-fg">{department.name}</p>
                 <p className="mt-1.5 truncate text-micro font-medium text-fg-muted">
-                  {state === "loading"
+                  {state === "loading" || state === "idle"
                     ? "Loading agents…"
                     : state === "error"
                       ? "Team unavailable"
@@ -653,25 +587,20 @@ export function DepartmentsPanel({
                         ? `${matched} AI role${matched === 1 ? "" : "s"}`
                         : "No assigned agent"}
                 </p>
-                <span className="mt-1 block text-micro font-semibold text-brand opacity-0 transition-opacity group-hover:opacity-100">
-                  {department.planned ? "View preview →" : "Open workspace →"}
-                </span>
+                {department.planned && <span className="text-micro text-warning-fg">Planned</span>}
               </Link>
             );
           })}
         </div>
-        <p className="mt-2.5 text-micro leading-4 text-fg-subtle">
-          Planned cards open a preview page; they are not connected to a backend.
-        </p>
       </Card>
     </section>
   );
 }
 
 const QUICK_ACTIONS = [
-  { label: "Create task", href: "/projects/new", icon: PlusCircle, planned: false },
+  { label: "Integrations", href: "/integrations", icon: Plug, planned: false },
   { label: "Agents", href: "/agents", icon: Bot, planned: false },
-  { label: "Plugins", href: "/marketplace", icon: ShoppingBag, planned: false },
+  { label: "Marketplace", href: "/marketplace", icon: ShoppingBag, planned: false },
   { label: "Analytics", href: "/analytics", icon: BarChart3, planned: false },
   { label: "Automation", href: "/automations", icon: Zap, planned: true },
   { label: "Creative Studio", href: "/brand", icon: Palette, planned: true },
@@ -681,7 +610,7 @@ export function QuickActions() {
   return (
     <section aria-labelledby="quick-actions-title" className="min-w-0">
       <Card className="flux-panel flex h-full flex-col p-4 sm:p-5">
-        <SectionHeading title="Quick actions" sub="Direct routes into existing capabilities." />
+        <SectionHeading id="quick-actions-title" title="Quick actions" />
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
           {QUICK_ACTIONS.map((action) => {
             const Icon = action.icon;
@@ -702,9 +631,7 @@ export function QuickActions() {
                       className="h-3 w-3 shrink-0 text-fg-subtle transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-brand"
                     />
                   </span>
-                  <span className="mt-0.5 block text-micro text-fg-subtle">
-                    {action.planned ? "Planned preview" : "Ready"}
-                  </span>
+                  {action.planned && <span className="text-micro text-fg-subtle">Planned preview</span>}
                 </span>
               </Link>
             );
@@ -715,75 +642,51 @@ export function QuickActions() {
   );
 }
 
+const ASSISTANT_ACTIONS = [
+  { label: "Draft a marketing goal", href: goalHref("Create a marketing campaign for the business.") },
+  { label: "View business analytics", href: "/analytics" },
+  { label: "Open the AI Office", href: "/office" },
+  { label: "Find an AI specialist", href: "/marketplace" },
+];
+
 export function CommandPanel({
   mode,
+  degraded,
   onOpen,
 }: {
   mode: DashboardMode;
+  degraded?: boolean;
   onOpen: () => void;
 }) {
-  const suggestions = [
-    { label: "Create a marketing campaign", href: goalHref("Create a marketing campaign for the business.") },
-    { label: "Analyze this month's performance", href: "/analytics" },
-    { label: "Open the AI Office", href: "/office" },
-    { label: "Hire an AI specialist", href: "/marketplace" },
-  ];
-
   return (
-    <Card className="flux-panel relative overflow-hidden p-4 sm:p-5">
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-12 -top-16 h-44 w-44 rounded-full bg-holo/10 blur-3xl"
-      />
-      <div className="relative flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-9 w-9 items-center justify-center rounded-[0.65rem] bg-gradient-to-br from-brand-solid to-accent text-on-brand shadow-card ring-1 ring-inset ring-white/20">
-            <Sparkles aria-hidden="true" className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-body-sm font-bold text-fg">Fluxus Assistant</p>
-            <p className="truncate text-micro text-fg-subtle">
-              {mode === "live" ? "Command palette · live data" : "Command palette · demo data"}
-            </p>
-          </div>
-        </div>
-        <span className="inline-flex items-center gap-1 rounded-full border border-success-line bg-success-soft px-1.5 py-0.5 text-micro font-semibold text-success-fg">
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-          Ready
-        </span>
+    <details open className="dashboard-assistant flux-panel rounded-card">
+      <summary className="dashboard-assistant-summary">
+        <span className="dashboard-assistant-icon"><Sparkles aria-hidden="true" size={19} /></span>
+        <span className="min-w-0 flex-1 font-semibold text-fg">Fluxus Assistant</span>
+        <ChevronRight aria-hidden="true" className="dashboard-assistant-chevron h-4 w-4 shrink-0 text-fg-subtle" />
+      </summary>
+      <div className="dashboard-assistant-content">
+        <p className="flex items-center gap-1.5 text-caption text-fg-muted">
+          <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full", degraded ? "bg-warning-fg" : mode === "live" ? "bg-success-fg" : "bg-brand")} />
+          {degraded ? "Some workspace data is unavailable" : mode === "live" ? "Live workspace" : "Demo workspace"}
+        </p>
+        <ul className="mt-3 flex flex-col gap-1.5">
+          {ASSISTANT_ACTIONS.map((action) => (
+            <li key={action.href}>
+              <Link href={action.href} className="dashboard-assistant-action">
+                <ArrowUpRight aria-hidden="true" className="h-4 w-4 shrink-0 text-brand" />
+                <span className="min-w-0 flex-1">{action.label}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <button type="button" onClick={onOpen} className="dashboard-assistant-search">
+          <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-brand" />
+          <span className="flex-1">Open command palette</span>
+          <kbd className="rounded border border-line px-1.5 py-0.5 text-micro">Ctrl K</kbd>
+        </button>
       </div>
-
-      <p className="relative mt-4 text-heading-sm font-bold text-fg">How can I help today?</p>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="relative mt-2 flex w-full items-center gap-2 rounded-control border border-line bg-surface-sunken/70 px-3 py-2.5 text-left text-caption text-fg-subtle transition-colors hover:border-brand/35 hover:text-fg"
-      >
-        <Sparkles aria-hidden="true" className="h-3.5 w-3.5 text-brand" />
-        <span className="flex-1">Ask Fluxus anything…</span>
-        <kbd className="rounded border border-line bg-surface px-1 py-0.5 text-micro font-semibold text-fg-muted">
-          Ctrl K
-        </kbd>
-      </button>
-
-      <ul className="relative mt-3 flex flex-col gap-1.5">
-        {suggestions.map((suggestion) => (
-          <li key={suggestion.label}>
-            <Link
-              href={suggestion.href}
-              className="group flex items-center gap-2 rounded-control border border-transparent px-2.5 py-2 text-caption font-medium text-fg-muted transition-colors hover:border-line hover:bg-surface-hover hover:text-fg"
-            >
-              <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-fg-subtle transition-colors group-hover:text-brand" />
-              <span className="min-w-0 flex-1 truncate">{suggestion.label}</span>
-              <ChevronRight
-                aria-hidden="true"
-                className="h-3 w-3 shrink-0 text-fg-subtle opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100"
-              />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </Card>
+    </details>
   );
 }
 
@@ -805,6 +708,8 @@ export function HealthPanel({
   healthScore,
   lastActivity,
   degraded,
+  tasksState = "ready",
+  approvalsState = "ready",
 }: {
   mode: DashboardMode;
   pendingApprovals: number;
@@ -813,18 +718,24 @@ export function HealthPanel({
   healthScore?: number;
   lastActivity?: string;
   degraded?: boolean;
+  tasksState?: DataState;
+  approvalsState?: DataState;
 }) {
   const stateLabel = degraded
     ? "Attention needed"
     : pendingApprovals > 0
       ? "Approvals waiting"
-      : "All systems operational";
-  const stateTone = degraded ? "text-danger-fg" : pendingApprovals > 0 ? "text-warning-fg" : "text-success-fg";
+      : mode === "demo" ? "Simulated" : "Server connected";
+  const stateTone = degraded
+    ? "text-danger-fg"
+    : pendingApprovals > 0
+      ? "text-warning-fg"
+      : mode === "demo" ? "text-brand" : "text-success-fg";
 
   return (
     <Card className="flux-panel p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-body-sm font-bold text-fg">System health</h2>
+      <div className="flex flex-col items-start gap-1">
+        <h2 className="text-heading-sm font-semibold text-fg">Workspace status</h2>
         <span className={cn("flex items-center gap-1.5 text-caption font-medium", stateTone)}>
           <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full bg-current", !degraded && "animate-pulse-dot")} />
           {stateLabel}
@@ -832,18 +743,12 @@ export function HealthPanel({
       </div>
       <div className="mt-2 flex flex-col">
         <HealthRow label="Data source" value={mode === "live" ? "Server" : "Demo fixture"} />
-        <HealthRow label="Pending approvals" value={String(pendingApprovals)} />
-        <HealthRow label="Active work" value={`${activeTasks} of ${totalTasks} tasks`} />
+        <HealthRow label="Pending approvals" value={approvalsState === "ready" ? String(pendingApprovals) : "—"} />
+        <HealthRow label="Active work" value={tasksState === "ready" ? `${activeTasks} of ${totalTasks} tasks` : "—"} />
         {typeof healthScore === "number" && (
           <HealthRow label="Business health" value={`${healthScore}/100`} />
         )}
         {lastActivity && <HealthRow label="Last activity" value={lastActivity} />}
-      </div>
-      <div className="mt-2.5 flex items-center gap-2">
-        <ProgressBar value={totalTasks === 0 ? 0 : (activeTasks / totalTasks) * 100} className="h-1" />
-        <span className="shrink-0 text-micro tabular-nums text-fg-subtle">
-          {totalTasks === 0 ? "0%" : `${Math.round((activeTasks / totalTasks) * 100)}%`}
-        </span>
       </div>
     </Card>
   );
@@ -876,7 +781,7 @@ export function RecentActivity({
       <Card className="flux-panel flex h-full flex-col p-4 sm:p-5">
         <SectionHeading
           title="Recent activity"
-          sub="Agent events from the active workspace."
+          id="activity-title"
           action={{ href: "/activity", label: "View all" }}
         />
         {state === "error" ? (
