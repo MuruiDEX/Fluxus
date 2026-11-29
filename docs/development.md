@@ -113,6 +113,17 @@ when touching the core loop (wizard, engine, approvals, brain).
   the deterministic engine without wall-clock waits. Never used in production
   builds (`components/system/DevEngineHook.tsx` is a dev-only mount).
 
+## LIVE managed execution
+
+Two independent tasks can share a managed project. A join waits for every prerequisite
+to complete, including after a retry. Pause and cancel close admission while admitted
+attempts drain. The run API's `activeAttempts` lists currently leased generations.
+`activeTaskId` identifies one outstanding slot until both clear. Inspect scoped task
+history for recorded evidence from each branch. An expired lease is fenced independently.
+Resolve ambiguous charges before explicitly retrying a branch.
+
+See the [worker deployment guide](deployment.md) for limits and upgrade order.
+
 ## Notes
 
 - State is in-memory Zustand: a full page reload resets to seed data.

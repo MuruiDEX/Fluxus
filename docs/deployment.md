@@ -12,7 +12,7 @@ must terminate TLS at Caddy or another proxy (see §9 and §14).
 
 ## 1. Requirements
 
-- Python 3.12+ (`python --version`).
+- Python 3.12+ (`python --version`).h
 - Node.js 20+, npm 10+ (`node --version`, `npm --version`).
 - PostgreSQL 16 — Docker (compose file in `backend/`) or a managed instance
   reachable over the network. DB-backed tests require an explicit isolated
@@ -73,6 +73,15 @@ $env:APP_LLM_BASE_URL = "https://api.openai.com/v1"   # or OpenRouter/Ollama gat
 $env:APP_LLM_MODEL = "gpt-4o-mini"
 # max_tokens (default) or max_completion_tokens (newer reasoning models)
 $env:APP_LLM_MAX_TOKENS_PARAM = "max_tokens"
+
+# External integrations (optional). Without these, providers stay
+# "Server setup required" and every connect fails closed with not_configured.
+$env:APP_INTEGRATION_ENCRYPTION_KEY = "<Fernet key, generate once>"
+$env:APP_GOOGLE_OAUTH_CLIENT_ID = "<Google OAuth client id>"
+$env:APP_GOOGLE_OAUTH_CLIENT_SECRET = "<Google OAuth client secret>"
+# Must EXACTLY match the Authorized redirect URI in Google Cloud.
+$env:APP_INTEGRATION_OAUTH_REDIRECT_URI = "https://app.example.com/api/v1/integrations/oauth/callback"
+$env:APP_INTEGRATION_FRONTEND_URL = "https://app.example.com"
 ```
 
 With `APP_ENVIRONMENT=prod` the process refuses to serve unless
@@ -83,6 +92,14 @@ loopback/local-only (`validate_production_config`, covered by
 exact origins only — `"*"`, paths, trailing slashes, and `http://` are
 rejected. Defaults (no env) are the safe local set: loopback bind, mock LLM,
 Lax non-Secure cookie, local CORS allowlist.
+
+Gmail OAuth is optional and fail-closed: a missing client id/secret or
+encryption key makes the provider show **Server setup required**; it never
+fakes a connection. The exact Google Cloud redirect URI, scopes, consent
+screen, and verification constraints are documented in
+[`docs/integrations.md`](integrations.md). Tokens are encrypted at rest with
+`APP_INTEGRATION_ENCRYPTION_KEY`; rotating that key requires reconnecting
+accounts (old ciphertext cannot be decrypted).
 
 ```powershell
 # frontend build (from frontend/): bakes the LIVE API origin
@@ -312,13 +329,13 @@ Exit codes: 0 all passed; 1 base-URL usage problem (missing/http/loopback);
 proves the public contract surface only — it never logs in, never drills a
 restore, and never replaces load or backup testing.
 
-## 14. Production Compose deployment (Caddy + frontend + backend + Postgres)
+## 14. Production Compose deployment
 
 `deploy/docker-compose.prod.yml` is the only supported production topology:
 Caddy terminates TLS and owns ports 80/443; the frontend, backend, and
 PostgreSQL publish nothing and talk over internal networks only
 (`backend_net` is `internal: true`). One-shot `migrate` (`alembic upgrade
-head`) must complete before `backend` starts; migration failure blocks the
+head`) must complete before `backend` and `worker` start; migration failure blocks the
 deployment instead of reporting success. `backend` stays a single
 replica with a single uvicorn worker — the login throttle is process-local
 (`backend/app/core/rate_limit.py`); do not scale past 1 or add workers
@@ -387,6 +404,8 @@ docker compose --env-file prod.env -f docker-compose.prod.yml up migrate
 # 3. start the app tier (waits on migrate success + backend readiness)
 docker compose --env-file prod.env -f docker-compose.prod.yml up -d backend frontend
 docker compose --env-file prod.env -f docker-compose.prod.yml ps
+# 4. start autonomous execution after verifying provider configuration (§14.7)
+docker compose --env-file prod.env -f docker-compose.prod.yml up -d worker
 ```
 
 First boot: Caddy issues its certificate (minutes), then serves
@@ -400,7 +419,8 @@ the smoke test (§13) against `https://DOMAIN`. Gate traffic on
 
 - `postgres` data persists in the `pgdata_prod` volume; `caddy_data` holds
   certificates. Never delete volumes as a cleanup shortcut.
-- Run `deploy/rollback.ps1` to restore the previous **application images**
+- Follow the worker rollback steps in §14.7 before restoring previous
+  **application images** with `deploy/rollback.ps1`
   (`-PreviousApiImage`, `-PreviousWebImage`, `-BackupFile`, `-Yes`). It never
   touches Postgres data, Caddy, volumes, migrations, or databases.
 - Database recovery is manual and separately authorized (§11, §12): restore
@@ -429,3 +449,84 @@ returned health 200 `{status:ok}` and readiness 200
 removed afterward; no existing dev/test/prod database, Docker volume, or
 backup was touched. This proves this fixture/restore path, not every future
 backup — repeat the drill after Postgres or infrastructure changes.
+
+### 14.7 Autonomous execution worker
+
+The `worker` service uses the same `fluxus-api:prod` image as the API. Its
+command is `python -m app.execution.worker`. It waits for PostgreSQL health
+and a successful `alembic upgrade head`, including revisions
+`0013_integrations`, `0014_project_runs`, and `0015_run_recovery`.
+Projects remain idle until an authorized user selects Start. The worker
+has a separate outbound network for provider access, uses the internal
+network for PostgreSQL, and has no published ports.
+
+Set the same database, LLM provider, model, output cap, and tariff settings
+used by the API. For priced production work, set `APP_LLM_PROVIDER=openai_compat`,
+`APP_LLM_API_KEY`, `APP_LLM_BASE_URL`, `APP_LLM_MODEL`, and
+`APP_USAGE_TARIFFS_JSON` in `prod.env`. The worker receives an explicit
+environment allowlist. If Gmail capabilities are enabled, it needs the
+integration encryption key and Google OAuth client credentials to use
+authorized connections. Gmail decisions and dispatch remain in the API.
+Keep `APP_EXECUTION_CAPABILITIES_ENABLED` consistent across the services.
+
+The worker defaults to two execution lanes, one second between idle
+polls, one CPU, and 512 MiB RAM. Set `APP_EXECUTION_WORKER_CONCURRENCY` from
+1 to 16 and size the deployment for the configured provider limits.
+`APP_MAX_ACTIVE_TASKS_PER_PROJECT` bounds independent tasks across workers
+sharing a project. Use the same value on every worker (1–16, default 2).
+Before enabling more than two slots, stop all old API and worker processes,
+apply `0018_attempt_end` and `0019_run_extra_slots`, then start matching versions.
+Lowering the limit lets admitted attempts drain. Before downgrading 0019,
+set the cap to two, let the extra slots drain, and stop workers. Revision 0018
+downgrade is refused when attempt endings or failure codes exist. Keep the
+schema at 0018 or later to retain that evidence. Worker lanes are process-local;
+the project cap is shared by workers using the same PostgreSQL database.
+Drain old workers and stop old API instances before upgrading through
+`0017_parallel_slot`. Drain secondary slots before downgrading. Deploy the API
+before the Office frontend to expose concurrent generations. During a mixed-version
+rollout Office reports unavailable attempt details for older APIs. Phase 2 uses
+the existing Phase 1 schema. The
+worker restarts independently with `unless-stopped`. Its healthcheck uses
+the process heartbeat file. This shows poll-loop liveness and expires when
+all lanes repeatedly fail. It does not probe the remote provider. Read the
+structured heartbeat for busy lanes, completed polls, and failing lanes.
+
+```powershell
+# from deploy/
+docker compose --env-file prod.env -f docker-compose.prod.yml ps worker
+docker compose --env-file prod.env -f docker-compose.prod.yml logs --tail 100 worker
+docker compose --env-file prod.env -f docker-compose.prod.yml stop worker
+docker compose --env-file prod.env -f docker-compose.prod.yml up -d worker
+```
+
+On stop, the worker stops admitting tasks, gives admitted work 30 seconds
+to drain, then cancels the remaining coroutines. Compose allows 90 seconds
+for shutdown and settlement cleanup. Restart discovers persisted work.
+If a task settled before the interruption, it advances from that result.
+Expired leases outside the recovery deadline, stale generations, and
+uncertain provider outcomes require attention. Resolve ambiguous financial
+holds through the authorized reconciliation endpoints before retrying.
+The system provides atomic admission and generation-fenced persistence.
+A provider can accept a request before the worker loses its response, so
+provider-side exactly-once execution is not guaranteed.
+
+For rollback, pause managed runs, let admitted work drain, and reconcile
+remaining active slots before stopping the worker. Keep the migrated
+database and an API release that honors managed admission guards. The
+existing image rollback script only changes the API and web images. Start
+the worker again only from a compatible release. An API release predating
+managed admission is unsafe while managed runs remain in the database.
+
+The local autonomous browser rehearsal uses a fresh loopback PostgreSQL
+database named `muse_autonomous_e2e` on a non-development port. Set
+`FLUXUS_AUTONOMOUS_E2E_DB` to its asyncpg URL and set `APP_DATABASE_URL` to
+that same URL for the migration. From `backend/`, run
+`python -m alembic upgrade head` and `python scripts/e2e_autonomous_setup.py`.
+From `frontend/`, run `node scripts/build.mjs live-e2e` and
+`npx playwright test -c playwright.autonomous.config.ts`. Ports 3000, 8000,
+and 8099 must be free. The suite starts the API, frontend, and recording
+provider stub on loopback, and manages the worker process separately.
+To run the existing LIVE intake and workflow regression suite without
+Docker, point `FLUXUS_LEGACY_E2E_DB` at a separate fresh loopback database
+named `muse_live_e2e` on a non-development port, then run
+`npx playwright test -c playwright.live.config.ts e2e/live-intake.spec.ts e2e/live-workflow.spec.ts`.

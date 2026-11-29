@@ -114,6 +114,13 @@ class UsageRecord(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
 class BudgetReservation(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     __tablename__ = "budget_reservations"
     __table_args__ = (
+        CheckConstraint(
+            "(attempt_end IS NULL AND attempt_ended_at IS NULL) OR "
+            "(attempt_end IS NOT NULL AND "
+            "attempt_end IN ('completed','failed','reverted','lease_expired') "
+            "AND attempt_ended_at IS NOT NULL AND execution_generation IS NOT NULL)",
+            name="ck_reservation_attempt_end",
+        ),
         literal_check("status", ReservationStatus, "ck_budget_reservations_status"),
         CheckConstraint("amount >= 0", name="ck_budget_reservations_amount_nonneg"),
         UniqueConstraint("idempotency_key", name="uq_budget_reservations_idempotency"),
@@ -143,6 +150,9 @@ class BudgetReservation(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     # zero-budget/unbounded calls.
     mode: Mapped[str] = mapped_column(String(16), default="guaranteed")
     usage_record_id: Mapped[str | None] = mapped_column(String(ID_LEN), nullable=True)
+    failure_code: Mapped[str | None] = mapped_column(String(32))
+    attempt_end: Mapped[str | None] = mapped_column(String(16))
+    attempt_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Generation that created this hold. NULL remains valid for legacy rows
     # and Team Lead/business-scoped calls (no task generation to record).
     execution_generation: Mapped[int | None] = mapped_column(Integer, nullable=True)

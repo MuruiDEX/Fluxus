@@ -281,6 +281,51 @@ Provider-side failures use one additional additive code (Stage 3):
 It MUST NOT be confused with user-facing `unauthorized` (user login/session).
 Recorded as amendment v1.2 below.
 
+### Managed project run attempts (v1.28)
+
+The scoped run GET and its control responses include `activeAttempts`. Each item has
+`taskId`, `agentId`, integer `generation`, and `status: "working"`. The array follows
+persisted slot order and contains only working generations with a valid lease at the
+database statement timestamp. An idle or fully drained run returns `[]`. Paused and
+cancelled runs can contain admitted work that is still draining.
+
+`activeTaskId` remains the representative outstanding slot. It can reference a task
+awaiting settlement or recovery even when that task is absent from `activeAttempts`.
+Older v1 servers omit the array. Clients should indicate that detailed attempts are
+unavailable. Project tasks and paginated history have their own refresh boundaries.
+
+### Attempt terminal evidence
+
+The task attempt catalog adds nullable `terminalOutcome` (completed or failed),
+`completedAt` (database UTC instant), and `endReason` (lease_expired or reverted).
+An optional `failureCode` contains an allowlisted error classification.
+A committed worker fence records the outcome on the admitted reservation in
+the same transaction as task state and settlement. Recovery and compensation
+can establish an end reason while the execution outcome stays unknown.
+Legacy rows retain nulls. Downgrading revision 0018 discards this evidence.
+
+### Generation-scoped execution history
+
+The observability journal records the emitting task and its claimed generation.
+A related task on a handoff or result lookup does not inherit that generation.
+Approval projections have no generation. Both remain visible in unfiltered
+history. Legacy activity and missing journal entries cannot be reconstructed.
+
+On the existing project observability GET, optional positive integer
+`generation` requires `task_id`. A task outside the scoped project returns 404.
+A known task with no evidence for the requested generation returns an empty page.
+The filter selects direct journal evidence only.
+The first task page includes `attempts` from journal and reservation identities,
+including admitted work without journal entries. A fence increment alone does
+not create an attempt. Only the run's `activeAttempts` indicates live ownership.
+Reservation creation is the admission timestamp. Confirmed cost and currency
+come from the exact linked ledger entry or an attested no-charge reconciliation.
+Ambiguous reservation identity, a release or a hold alone gives no
+confirmed cost. Model outcomes describe individual calls, not task completion.
+
+Use an opaque cursor with its original business, project and filters. A changed
+scope or pre-upgrade cursor returns 422. Restart at the first page to refresh.
+
 ## 7. Compatibility rules
 
 1. Additive changes only within `/api/v1` (new optional fields, new endpoints,

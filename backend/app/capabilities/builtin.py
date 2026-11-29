@@ -18,6 +18,7 @@ from app.capabilities.types import (
     CapabilityResult,
     text_limit,
 )
+from app.persistence.base import ID_LEN
 from app.persistence.enums import BrainCategory, TaskStatus
 from app.persistence.exceptions import DanglingReferenceError
 from app.persistence.repositories.concrete import (
@@ -184,14 +185,16 @@ async def project_tasks(ctx: CapabilityContext, arguments: dict[str, Any]) -> Ca
 
 async def task_result(ctx: CapabilityContext, arguments: dict[str, Any]) -> CapabilityResult:
     _check_args(arguments, {"task_id"})
-    task_id = _string(arguments, "task_id", required=True, max_chars=64)
+    task_id = _string(arguments, "task_id", required=True, max_chars=ID_LEN)
     task = await _tasks.get(ctx.session, ctx.business_id, task_id)
     if task is None or task.project_id != ctx.project_id:
         raise CapabilityError("not_found", "Task not found in this project.")
+    if task.status != TaskStatus.COMPLETED.value:
+        raise CapabilityError("result_unavailable", "This task has no completed result.")
     return CapabilityResult(
         capability="task.result",
         ok=True,
-        observed_source_task_id=task.id if task.status == TaskStatus.COMPLETED.value else None,
+        observed_source_task_id=task.id,
         data={
             "id": task.id,
             "title": text_limit(task.title, 300),

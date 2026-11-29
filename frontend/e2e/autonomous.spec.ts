@@ -83,17 +83,17 @@ async function decide(key: string, decision: "approve" | "reject" = "approve") {
   })).ok()).toBe(true);
 }
 
-test("Office observes two live worker attempts through partial settlement", async ({ browser }) => {
+test("Office observes three live worker attempts through partial settlement", async ({ browser }) => {
   const {context, page} = await openProject(browser, "parallel");
   try {
     await panel(page).getByRole("button", {name:"Start", exact:true}).click();
-    await expect.poll(() => Promise.all(["p1", "p2"].map(count))).toEqual([1,1]);
+    await expect.poll(() => Promise.all(["p1", "p2", "p4"].map(count))).toEqual([1,1,1]);
     await page.goto("/office");
     await page.getByLabel("Project", {exact:true}).selectOption("auto_parallel");
     const map = page.getByRole("region", {name:"Dependency map"});
     const node = (id:string) => map.locator(".office-map-node").filter({hasText:`[auto:${id}]`});
-    await expect(page.getByText("2 active attempts",{exact:true})).toBeVisible();
-    for (const id of ["p1", "p2"]) {
+    await expect(page.getByText("3 active attempts",{exact:true})).toBeVisible();
+    for (const id of ["p1", "p4", "p2"]) {
       await node(id).click();
       const inspector = map.getByRole("region", {name:"Task inspector"});
       await expect(inspector.getByRole("heading",{name:`Task [auto:${id}]`})).toBeVisible();
@@ -109,11 +109,14 @@ test("Office observes two live worker attempts through partial settlement", asyn
     await expect(node("p2")).toContainText("Running · Gen 1");
     expect(await count("p3")).toBe(0);
     await release("p2");
+    await expect(node("p2")).toHaveAttribute("data-state","completed");
+    expect(await count("p3")).toBe(0);
+    await release("p4");
     await expect.poll(async () => (await run("parallel")).state).toBe("completed");
     await expect(page.getByText("0 active attempts",{exact:true})).toBeVisible();
     expect(await count("p3")).toBe(1);
   } finally {
-    await Promise.all(["p1","p2"].map(release));
+    await Promise.all(["p1","p2","p4"].map(release));
     await context.close();
   }
 });
@@ -209,6 +212,8 @@ test("E · a definite failure exposes Retry after the active slot clears", async
   const selector = inspector.getByRole("combobox", {name:"Execution attempt"});
   for (const [generation, outcome] of [["1", "failed"], ["2", "succeeded"]]) {
     await selector.selectOption(generation);
+    await expect(inspector.getByText(generation === "1" ? "Attempt failed" : "Attempt completed", {exact:true})).toBeVisible();
+    await expect(inspector.getByText(/^Ended .* UTC$/)).toBeVisible();
     const events = inspector.getByRole("list", {name:"Task history events"});
     await expect(events.getByRole("listitem").filter({hasText:"Model outcome"})).toContainText(outcome);
     await expect(events.getByRole("listitem").filter({hasNotText:`Generation ${generation}`})).toHaveCount(0);

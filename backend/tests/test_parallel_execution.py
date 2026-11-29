@@ -126,6 +126,7 @@ async def test_parallel_join_and_drain(session, api_client, test_engine, control
     async with factory() as db:
         holds = (await db.scalars(select(BudgetReservation))).all()
         assert all(h.status == "consumed" for h in holds)
+        assert all(h.attempt_end == "completed" and h.attempt_ended_at for h in holds)
         assert (
             len({h.usage_record_id for h in holds})
             == len(holds)
@@ -194,8 +195,11 @@ async def test_contending_claims_and_simultaneous_settlement(
         assert (await db.get(Project, "proj_1")).ai_spent == charged == Decimal("0.20")
 
 
-async def test_recover_secondary_while_primary_drains(session, api_client, test_engine):
+@pytest.mark.parametrize("extra_slot", [False, True])
+async def test_recover_sibling_while_primary_drains(session, api_client, test_engine, extra_slot):
     headers = await _seed(session, api_client)
+    if extra_slot:
+        await make_task(session, "t_a", status="not_started")
     await make_task(session, "t_b", status="not_started")
     await make_task(session, "z_join", status="not_started", depends_on=["t_1", "t_b"])
     await session.commit()
@@ -203,11 +207,20 @@ async def test_recover_secondary_while_primary_drains(session, api_client, test_
     factory = session_factory(test_engine)
     a, entered_a, release_a = gated_provider()
     b, entered_b, release_b = gated_provider()
-    flights = [asyncio.create_task(_tick(factory, a))]
+    settings = SETTINGS.model_copy(update={"max_active_tasks_per_project": 3 if extra_slot else 2})
+
+    async def tick(provider):
+        return await scheduler.run_once(factory, settings, lambda _: provider, asyncio.Event())
+
+    middle, entered_middle, release_middle = gated_provider()
+    flights = [asyncio.create_task(tick(a))]
     observer = _provider()
     try:
         await asyncio.wait_for(entered_a.wait(), 5)
-        flights.append(asyncio.create_task(_tick(factory, b)))
+        if extra_slot:
+            flights.append(asyncio.create_task(tick(middle)))
+            await asyncio.wait_for(entered_middle.wait(), 5)
+        flights.append(asyncio.create_task(tick(b)))
         await asyncio.wait_for(entered_b.wait(), 5)
         async with factory() as db, db.begin():
             await db.execute(
@@ -216,14 +229,18 @@ async def test_recover_secondary_while_primary_drains(session, api_client, test_
                 .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=1))
             )
         before_recovery = (await api_client.get(RUN)).json()
-        assert [a["taskId"] for a in before_recovery["activeAttempts"]] == ["t_1"]
+        siblings = ["t_1", "t_a"] if extra_slot else ["t_1"]
+        assert [a["taskId"] for a in before_recovery["activeAttempts"]] == siblings
         await _due(factory)
-        await _tick(factory, observer)
+        await tick(observer)
         recovered = await _read(factory)
-        assert [a["taskId"] for a in (await api_client.get(RUN)).json()["activeAttempts"]] == [
-            "t_1"
-        ]
-        assert recovered.state == "needs_attention" and recovered.second_recovered_generation == 2
+        live = (await api_client.get(RUN)).json()["activeAttempts"]
+        assert [a["taskId"] for a in live] == siblings
+        assert recovered.state == "needs_attention"
+        if extra_slot:
+            assert recovered.extra_slot("t_b").recovered_generation == 2
+        else:
+            assert recovered.second_recovered_generation == 2
         history = await api_client.get(
             RUN.removesuffix("/run") + "/observability", params={"task_id": "t_b", "generation": 1}
         )
@@ -231,9 +248,11 @@ async def test_recover_secondary_while_primary_drains(session, api_client, test_
         attempts = history.json()["attempts"]
         assert [entry["generation"] for entry in attempts] == [1]
         assert attempts[0]["reservationStatus"] == "ambiguous"
+        assert attempts[0]["endReason"] == "lease_expired"
+        assert attempts[0]["terminalOutcome"] is attempts[0]["completedAt"] is None
         assert attempts[0]["confirmedCost"] is None
         release_b.set()
-        await flights[1]
+        await flights[-1]
         async with factory() as db:
             assert (await db.get(Task, "t_1")).status == "working"
             target = await db.get(Task, "t_b")
@@ -245,6 +264,7 @@ async def test_recover_secondary_while_primary_drains(session, api_client, test_
             assert (await db.get(Task, "z_join")).execution_generation == 0
         assert not observer.calls
     finally:
+        release_middle.set()
         release_a.set()
         release_b.set()
         await asyncio.gather(*flights)
@@ -265,8 +285,11 @@ async def test_recover_secondary_while_primary_drains(session, api_client, test_
     settled_history = await api_client.get(
         RUN.removesuffix("/run") + "/observability", params={"task_id": "t_b", "generation": 1}
     )
-    assert settled_history.json()["attempts"][0]["confirmedCost"] == "0.00"
-    await _tick(factory, observer)
+    reconciled = settled_history.json()["attempts"][0]
+    assert reconciled["terminalOutcome"] is reconciled["completedAt"] is None
+    assert reconciled["endReason"] == "lease_expired"
+    assert reconciled["confirmedCost"] == "0.00"
+    await tick(observer)
     run = await _read(factory)
     retry = await _command(
         api_client, headers, "retry", run.version, taskId="t_b", expectedTaskGeneration=2
@@ -429,3 +452,43 @@ async def test_restart_recovers_both_lanes_and_requires_two_explicit_retries(
     assert retried == {"t_1", "t_b"}
     assert await _tick(factory, observer)
     assert (await _read(factory)).state == "completed"
+
+
+async def test_four_slots_fence_capacity_and_promote(session, api_client, test_engine):
+    headers = await _seed(session, api_client)
+    for key in ("t_b", "t_c", "t_d", "t_e"):
+        await make_task(session, key, status="not_started")
+    await session.commit()
+    await _start(api_client, headers)
+    factory = session_factory(test_engine)
+    settings = SETTINGS.model_copy(update={"max_active_tasks_per_project": 4})
+
+    async def tick(provider):
+        await _due(factory)
+        return await scheduler.run_once(factory, settings, lambda _: provider, asyncio.Event())
+
+    gates = [gated_provider() for _ in range(4)]
+    flights = []
+    try:
+        for provider, entered, _ in gates:
+            flights.append(asyncio.create_task(tick(provider)))
+            await asyncio.wait_for(entered.wait(), 10)
+        extra = _provider()
+        await tick(extra)
+        assert not extra.calls
+        assert len((await api_client.get(RUN)).json()["activeAttempts"]) == 4
+        for index in (2, 0, 3, 1):
+            gates[index][2].set()
+            await flights[index]
+            live = (await api_client.get(RUN)).json()["activeAttempts"]
+            assert len(live) == sum(not gate[2].is_set() for gate in gates)
+        await tick(extra)
+        assert len(extra.calls) == 1
+        async with factory() as db:
+            holds = (await db.scalars(select(BudgetReservation))).all()
+            assert len(holds) == 5
+            assert all(h.attempt_end == "completed" and h.status == "consumed" for h in holds)
+    finally:
+        for _, _, release in gates:
+            release.set()
+        await asyncio.gather(*flights)

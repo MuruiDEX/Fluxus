@@ -318,6 +318,38 @@ class UsageRepository:
 class BudgetReservationRepository:
     model = BudgetReservation
 
+    async def record_attempt_end(
+        self, session: AsyncSession, business_id: str, project_id: str, task_id: str,
+        generation: int, end: str, *, reservation_id: str | None = None,
+        failure_code: str | None = None,
+    ) -> None:
+        """Caller owns the successful task fence in this transaction."""
+        hold = BudgetReservation
+        scope = (
+            hold.business_id == business_id, hold.project_id == project_id,
+            hold.task_id == task_id, hold.execution_generation == generation,
+        )
+        if reservation_id is None:
+            # Historical recovery may have zero or ambiguous reservation identities.
+            ids = (await session.scalars(select(hold.id).where(*scope).limit(2))).all()
+            if len(ids) != 1:
+                return
+            reservation_id = ids[0]
+        safe_codes = {
+            "provider_error", "provider_timeout", "rate_limited", "provider_auth_error",
+            "bad_response", "configuration_error",
+        }
+        safe_failure = failure_code if end == "failed" and failure_code in safe_codes else None
+        result = await session.execute(
+            update(hold).where(*scope, hold.id == reservation_id, hold.attempt_end.is_(None))
+            .values(
+                failure_code=safe_failure,
+                attempt_end=end, attempt_ended_at=func.clock_timestamp(), updated_at=hold.updated_at
+            )
+        )
+        if result.rowcount != 1:
+            raise RuntimeError("Attempt ending conflicts with the fenced transition.")
+
     async def get_by_key(
         self, session: AsyncSession, business_id: str, idempotency_key: str
     ) -> BudgetReservation | None:

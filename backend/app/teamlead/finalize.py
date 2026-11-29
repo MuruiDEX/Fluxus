@@ -238,20 +238,29 @@ def _validate_learnings(learnings: list, facts: dict, violations: list[str]) -> 
             violations.append(f"{path}: must not contain secrets or credentials")
 
 
-def normalize_finalization(data: dict) -> dict:
+def normalize_finalization(data: dict, facts: dict) -> dict:
     """Pool of validated output only — call after validate_finalization() == []."""
     report = data["report"]
     normalized_report: dict[str, Any] = {"goal": report["goal"]}
-    normalized_report["completed_tasks"] = [
-        {"id": e["id"], "title": e["title"].strip(), "summary": e["summary"].strip()}
-        for e in report["completed_tasks"]
-    ]
-    normalized_report["failed_tasks"] = [
-        {"id": e["id"], "title": e["title"].strip(), "reason": e["reason"].strip()}
-        for e in report["failed_tasks"]
-    ]
     for section in ("limitations", "recommendations"):
         normalized_report[section] = [item.strip() for item in report[section]]
+    # Render task evidence from the snapshot revalidated during persistence.
+    for status in ("completed", "failed"):
+        rows = [row for row in facts["tasks"] if row["status"] == status]
+        entries = []
+        for row in rows[:MAX_LIST_ITEMS]:
+            entry = {"id": row["id"], "title": row["title"]}
+            if status == "completed":
+                summary = row.get("summary") or "Completed without a recorded summary."
+                entry["summary"] = summary[:MAX_BODY_CHARS]
+            else:
+                entry["reason"] = "Execution failed."
+            entries.append(entry)
+        normalized_report[f"{status}_tasks"] = entries
+        if len(rows) > len(entries):
+            normalized_report["limitations"].append(
+                f"Showing {len(entries)} of {len(rows)} {status} tasks."
+            )
     learnings = [
         {
             "category": item["category"],
@@ -310,5 +319,5 @@ async def generate_finalization(
             continue
         last_violations = validate_finalization(data, facts)
         if not last_violations:
-            return normalize_finalization(data)
+            return normalize_finalization(data, facts)
     raise BriefGenerationError(last_violations)

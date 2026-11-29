@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.persistence.repositories.concrete import ActivityRepository, TaskOwnership, TaskRepository
+from app.persistence.repositories.usage import BudgetReservationRepository
 from app.usage.reconciliation import reconcile_task_reservations
 
 log = get_logger(__name__)
@@ -85,6 +86,10 @@ async def recover_task_transaction(
         task_id,
         before_generation=outcome.generation if takeover else None,
     )
+    if takeover and outcome.generation is not None:
+        await BudgetReservationRepository().record_attempt_end(
+            session, business_id, project_id, task_id, outcome.generation - 1, "lease_expired",
+        )
     return outcome
 
 

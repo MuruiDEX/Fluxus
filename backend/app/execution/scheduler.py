@@ -218,9 +218,13 @@ async def _observe_active(
     """Inspect one exact slot under the admission lock. Control state is project-wide."""
     task = await TaskRepository().lock_for_update(session, run.business_id, task_id)
     primary = task_id == run.active_task_id
-    recovered_generation = (
-        run.recovered_task_generation if primary else run.second_recovered_generation
-    )
+    secondary = task_id == run.second_task_id
+    if primary:
+        recovered_generation = run.recovered_task_generation
+    elif secondary:
+        recovered_generation = run.second_recovered_generation
+    else:
+        recovered_generation = run.extra_slot(task_id).recovered_generation
     expected_generation = recovered_generation or generation
     if (
         task is None
@@ -250,8 +254,10 @@ async def _observe_active(
         recovered_generation = outcome.generation
         if primary:
             run.recovered_task_generation = outcome.generation
-        else:
+        elif secondary:
             run.second_recovered_generation = outcome.generation
+        else:
+            run.extra_slot(task_id).recovered_generation = outcome.generation
         await session.refresh(task)
     statuses = (
         await session.scalars(

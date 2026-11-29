@@ -315,7 +315,7 @@ def test_validate_finalization_rejects() -> None:
 def test_normalize_finalization_strips() -> None:
     data = _json.loads(_final_text([{"id": "t_1", "title": "T"}]))
     data["report"]["limitations"] = ["  a  "]
-    out = normalize_finalization(data)
+    out = normalize_finalization(data, _facts([{"id": "t_1", "title": "T"}]))
     assert out["report"]["limitations"] == ["a"]
     assert out["learnings"][0]["title"] == "Small slices ship"
 
@@ -323,8 +323,14 @@ def test_normalize_finalization_strips() -> None:
 async def test_generate_finalization_success_single_call() -> None:
     tasks = [{"id": "t_1", "title": "T"}]
     provider = MockProvider(texts=[_final_text(tasks)])
-    out = await generate_finalization(provider, Settings(), _facts(tasks))
+    # The draft omits the second task and invents a summary for the first.
+    facts = _facts([*tasks, {"id": "t_2", "title": "Review"}])
+    out = await generate_finalization(provider, Settings(), facts)
     assert out["report"]["goal"] == GOAL
+    assert out["report"]["completed_tasks"] == [
+        {"id": "t_1", "title": "T", "summary": "x"},
+        {"id": "t_2", "title": "Review", "summary": "x"},
+    ]
     assert len(provider.calls) == 1
 
 
@@ -536,7 +542,8 @@ async def test_finalize_honest_failed_tasks(
     assert res.status_code == 200, res.text
     body = res.json()
     assert [t["id"] for t in body["report"]["failed_tasks"]] == [tasks[0]["id"]]
-    assert body["report"]["failed_tasks"][0]["reason"] == "Ran out of attempts"
+    # The stub invented a failure cause. Only the failure itself is recorded.
+    assert body["report"]["failed_tasks"][0]["reason"] == "Execution failed."
     assert {t["id"] for t in body["report"]["completed_tasks"]} == {tasks[1]["id"]}
 
 

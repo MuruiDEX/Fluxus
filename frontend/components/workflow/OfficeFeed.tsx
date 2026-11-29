@@ -66,7 +66,7 @@ function HistoryList({model, taskId, toolsOnly, handoffsOnly, history, feed}: Li
   const state = useSyncExternalStore(history.subscribe, history.snapshot, history.snapshot);
   const tasks = useMemo(() => new Map(model.tasks.map(view => [view.task.id, view])), [model.tasks]);
   const rows = useMemo(() => state.items.filter(item => (!toolsOnly || item.kind === "tool_invocation" || item.kind === "tool_outcome")
-    && (!handoffsOnly || item.kind === "agent_handoff")), [state.items, toolsOnly, handoffsOnly]);
+    && (!handoffsOnly || item.kind === "agent_handoff" || item.kind === "result_retrieved")), [state.items, toolsOnly, handoffsOnly]);
   const heading = taskId ? "Task history" : handoffsOnly ? "Recorded handoffs" : toolsOnly ? "Project tool history" : "Project history";
   return <section className="office-observations space-y-2" aria-label={heading}>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -95,8 +95,14 @@ function HistoryList({model, taskId, toolsOnly, handoffsOnly, history, feed}: Li
           {!ids.length && <span className="text-caption text-fg-muted">Project-level event</span>}
           {ids.map(id => {
             const related = tasks.get(id);
-            return related ? <button key={id} className="mr-2 text-brand underline" aria-label={`Show ${related.task.title} in graph`}
-              onClick={() => feed.revealNode.current?.(related.viewKey)}>{related.task.title}</button>
+            const prefix = item.kind === "result_retrieved"
+              ? id === item.relatedTaskId ? "Source result" : "Receiving task"
+              : "";
+            return related ? <button key={id} className="mr-2 text-brand underline"
+              aria-label={prefix ? `${prefix} — ${related.task.title}, show in graph` : `Show ${related.task.title} in graph`}
+              onClick={() => feed.revealNode.current?.(related.viewKey)}>
+              {prefix && `${prefix} · `}{related.task.title}
+            </button>
               : <span key={id} className="mr-2 text-fg-muted">{id} · task unavailable</span>;
           })}
         </li>;
@@ -137,7 +143,12 @@ function TaskHistory({feed, taskId, model, activeGeneration}: ListProps & {feed:
       {attempt?.admittedAt && <p>Admitted <time dateTime={attempt.admittedAt}>{clock.format(new Date(attempt.admittedAt))} UTC</time></p>}
       {attempt?.reservationStatus && <p>Budget reservation · {attempt.reservationStatus.replaceAll("_", " ")}</p>}
       <p>Confirmed cost · {attempt?.confirmedCost != null ? `${attempt.confirmedCost} ${attempt.currency}` : "Unavailable"}</p>
-      <p>Events identify individual calls. A final attempt outcome may be unavailable.</p>
+      <p className="font-semibold text-fg">{attempt?.terminalOutcome === "completed" ? "Attempt completed"
+        : attempt?.terminalOutcome === "failed" ? "Attempt failed"
+        : generation === activeGeneration ? "Attempt active" : "Outcome unavailable"}</p>
+      {attempt?.failureCode && <p>Failure · {attempt.failureCode.replaceAll("_", " ")}</p>}
+      {attempt?.completedAt && <p>Ended <time dateTime={attempt.completedAt}>{clock.format(new Date(attempt.completedAt))} UTC</time></p>}
+      {attempt?.endReason && <p>{attempt.endReason === "lease_expired" ? "Recovered after lease expiry" : "Execution claim reverted"}</p>}
     </div>}
     <HistoryList model={model} taskId={taskId} history={history} feed={feed} />
   </>;

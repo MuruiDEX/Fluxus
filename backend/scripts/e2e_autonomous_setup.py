@@ -26,7 +26,10 @@ PROJECTS = {
     "d": [("d1", [], False), ("d2", ["d1"], True)],
     "e": [("e1", [], False)],
     "f": [("f0", [], False), ("f1", ["f0"], False), ("f2", ["f1"], False)],
-    "parallel": [("p1", [], False), ("p2", [], False), ("p3", ["p1", "p2"], False)],
+    "parallel": [
+        ("p1", [], False), ("p2", [], False), ("p4", [], False),
+        ("p3", ["p1", "p2", "p4"], False),
+    ],
 }
 
 

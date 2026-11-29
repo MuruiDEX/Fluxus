@@ -29,6 +29,7 @@ from app.api.v1.schemas import (
     PlanResponse,
     ProjectWorkflowResponse,
 )
+from app.capabilities.registry import resolve_grants
 from app.core.auth import check_client_contract
 from app.core.identity import require_business
 from app.integrations.repositories import IntegrationActionRepository
@@ -370,7 +371,12 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
             raise HTTPException(status_code=500, detail="Brief state unclear.")
         summary = dict(brief.summary)
         roster = [
-            {"id": a.id, "name": a.name, "role": a.role}
+            {
+                "id": a.id, "name": a.name, "role": a.role,
+                "reads_task_results": settings.execution_capabilities_enabled and any(
+                    spec.id == "task.result" for spec in resolve_grants(a.tools, a.permissions)
+                ),
+            }
             for a in await _agents.list_assignable(session, business_id)
         ]
         if not roster:

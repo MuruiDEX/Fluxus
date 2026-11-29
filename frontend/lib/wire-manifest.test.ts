@@ -445,7 +445,7 @@ const CASES: ClientCase[] = [
 // table pins the remaining single-item schemas to their field sets.
 const ITEM_SCHEMAS: Record<string, { fields: string[]; money: string[] }> = {
   ObservationAttempt: {
-    fields: ["generation", "admittedAt", "reservationStatus", "confirmedCost", "currency"],
+    fields: ["generation", "admittedAt", "terminalOutcome", "failureCode", "completedAt", "endReason", "reservationStatus", "confirmedCost", "currency"],
     money: ["confirmedCost"],
   },
   ActivityResponse: {

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.logging import get_logger
 from app.persistence.models.brief import Brief
 from app.persistence.models.integration import IntegrationAction
-from app.persistence.models.project_run import ProjectRun, RunState
+from app.persistence.models.project_run import ProjectRun, RunExtraSlot, RunState
 from app.persistence.models.task import Task
 from app.persistence.models.usage import BudgetReservation, UsageRecord
 
@@ -41,9 +41,17 @@ async def get_project_run(
 
 
 async def read_run_snapshot(session: AsyncSession, business_id: str, project_id: str):
-    """Read control state and both live ownership fences from one PostgreSQL snapshot."""
+    """Read control state and all live ownership fences from one PostgreSQL snapshot."""
     primary = Task.id == ProjectRun.active_task_id
+    extra = select(RunExtraSlot.task_id).where(
+        RunExtraSlot.business_id == ProjectRun.business_id,
+        RunExtraSlot.project_id == ProjectRun.project_id,
+        RunExtraSlot.task_id == Task.id,
+        RunExtraSlot.generation == Task.execution_generation,
+        RunExtraSlot.recovered_generation.is_(None),
+    ).correlate(ProjectRun, Task).exists()
     valid_slot = or_(
+        extra,
         and_(
             primary,
             Task.execution_generation == ProjectRun.active_task_generation,
@@ -70,7 +78,7 @@ async def read_run_snapshot(session: AsyncSession, business_id: str, project_id:
             ),
         )
         .where(ProjectRun.business_id == business_id, ProjectRun.project_id == project_id)
-        .order_by(primary.desc())
+        .order_by(primary.desc(), (Task.id == ProjectRun.second_task_id).desc(), Task.id)
         .execution_options(populate_existing=True)
     )
     return (await session.execute(stmt)).all()

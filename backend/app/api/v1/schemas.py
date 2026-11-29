@@ -48,6 +48,12 @@ class ObservationEventResponse(BaseModel):
 
 
 class ObservationAttempt(BaseModel):
+    failure_code: str | None = Field(default=None, alias="failureCode")
+    terminal_outcome: Literal["completed", "failed"] | None = Field(
+        default=None, alias="terminalOutcome"
+    )
+    completed_at: datetime | None = Field(default=None, alias="completedAt")
+    end_reason: Literal["lease_expired", "reverted"] | None = Field(default=None, alias="endReason")
     generation: int
     admitted_at: datetime | None = Field(default=None, alias="admittedAt")
     reservation_status: str | None = Field(default=None, alias="reservationStatus")

@@ -31,7 +31,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.capabilities import (
@@ -345,18 +345,17 @@ async def _authorize_worker_claim(
     limit = (request.settings or get_settings()).max_active_tasks_per_project
     if request.task_id in active or len(active) >= limit:
         raise _WorkerRefused("run_candidate_stale")
-    for sibling_id, generation in active.items():
-        live = select(Task.id).where(
+    if active:
+        live = select(func.count(Task.id)).where(
             Task.business_id == business_id,
             Task.project_id == project_id,
-            Task.id == sibling_id,
-            Task.execution_generation == generation,
+            tuple_(Task.id, Task.execution_generation).in_(list(active.items())),
             Task.status == TaskStatus.WORKING,
             Task.lease_owner.is_not(None),
             Task.lease_expires_at > func.clock_timestamp(),
             Task.lease_expires_at <= Task.lease_deadline_at,
         )
-        if not await session.scalar(select(live.exists())):
+        if await session.scalar(live) != len(active):
             raise _WorkerRefused("run_candidate_stale")
     if not await MembershipRepository().lock_role(session, run.authorizing_user_id, business_id):
         raise _WorkerRefused("access_revoked")
@@ -640,6 +639,10 @@ async def _compensate_claim(
                     attempt_key=claim.attempt_key,
                     execution_generation=ownership.execution_generation,
                 )
+            await _budget_reservations.record_attempt_end(
+                session, business_id, claim.project_id, claim.task_id,
+                ownership.execution_generation, "reverted", reservation_id=reservation_id,
+            )
     if stale:
         # The task fence proved our generation is gone. Never touch the task,
         # but do not leave our own hold stuck `active` forever either.
@@ -788,7 +791,7 @@ async def _execute_inner(
             error_message=message,
         )
 
-    deps = await _dependencies_completed(session, business_id, task_id)
+    deps = await _dependencies_completed(session, business_id, task_id, project_id=project_id)
     if deps is None:
         return await _refuse("internal", "Task has a dangling dependency reference.")
     if deps is False:
@@ -837,6 +840,18 @@ async def _execute_inner(
         task.title,
         task.summary or "",
     )
+    if any(spec.id == "task.result" for spec in capability_specs):
+        source_ids = (await session.scalars(
+            select(Task.id).join(TaskDependency, TaskDependency.depends_on_id == Task.id)
+            .where(TaskDependency.task_id == task_id, Task.business_id == business_id,
+                   Task.project_id == project_id, Task.status == TaskStatus.COMPLETED.value)
+            .order_by(Task.id).limit(20)
+        )).all()
+        if source_ids:
+            user_prompt += (
+                "\nRead relevant prerequisite summaries with task.result before using them."
+                "\nCompleted prerequisite task IDs: " + json.dumps(list(source_ids))
+            )
     # A conservative bound requires a known tariff AND a capped output.
     base_input_bound = pricing.estimate_input_token_bound(
         system_prompt,
@@ -1450,6 +1465,10 @@ async def _execute_inner(
                         wrote=True,
                     )
                 await recalculate_project_spend(session, business_id, project_id)
+                await _budget_reservations.record_attempt_end(
+                    session, business_id, claim.project_id, claim.task_id,
+                    ownership.execution_generation, "completed", reservation_id=reservation_id,
+                )
     except asyncio.CancelledError:
         # Our txn rolled back atomically → nothing persisted → compensate.
         await _on_cancelled(session, business_id, claim, reservation_id)
@@ -1637,6 +1656,11 @@ async def _record_failure(
                         attempt_key=claim.attempt_key,
                         execution_generation=ownership.execution_generation,
                     )
+                await _budget_reservations.record_attempt_end(
+                    session, business_id, claim.project_id, claim.task_id,
+                    ownership.execution_generation, "failed", reservation_id=reservation_id,
+                    failure_code=exc.code,
+                )
     except asyncio.CancelledError:
         await _on_cancelled(session, business_id, claim, reservation_id)
     except Exception as persist_exc:

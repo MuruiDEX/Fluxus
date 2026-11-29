@@ -1313,6 +1313,10 @@ export interface OfficeObservation {
 }
 
 export interface ObservationAttempt {
+  failureCode?: string | null;
+  terminalOutcome?: "completed" | "failed" | null;
+  completedAt?: string | null;
+  endReason?: "lease_expired" | "reverted" | null;
   generation: number;
   admittedAt: string | null;
   reservationStatus: string | null;

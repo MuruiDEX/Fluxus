@@ -71,9 +71,11 @@ for (const width of [1440, 390, 320]) {
       const selector = inspector.getByRole("combobox", {name:"Execution attempt"});
       await expect(selector).toHaveValue("");
       await selector.selectOption("1");
+      await expect(inspector.getByText("Outcome unavailable", {exact:true})).toBeVisible();
       await inspector.getByRole("button",{name:"Load older events"}).click();
       await expect(inspector.getByRole("list", {name:"Task history events"}).getByRole("listitem")).toHaveCount(2);
       await selector.selectOption(String(attempt.generation));
+      await expect(inspector.getByText("Attempt active", {exact:true})).toBeVisible();
       await expect(inspector.locator("[data-event-id]")).toHaveAttribute("data-event-id",
         `${attempt.taskId}-${attempt.generation}-false`);
       await expect(map.locator('.office-map-node[data-state="running"]')).toHaveCount(2);
@@ -91,6 +93,25 @@ for (const width of [1440, 390, 320]) {
     await expect(page.getByText("1 active attempt",{exact:true})).toHaveCount(0);
   });
 }
+
+test("Workforce handoff opens the source result in the graph", async ({page}) => {
+  await officeFixture(page, route => route.fulfill({json:{items:[{
+    id:"receipt",kind:"result_retrieved",status:"completed",toolName:"task.result",
+    taskId:"review",relatedTaskId:"research",actorAgentId:"analyst",occurredAt:"2026-11-29T12:00:00Z",
+  }],nextCursor:null,executionCoverage:"partial"}}));
+  await page.route("**/projects/first/tasks*", route => {
+    const items = ["research", "review"].map((id, i) => ({
+      id,title:i ? "Review" : "Research",businessId:"alpha",projectId:"first",ownerAgentId:"analyst",
+      status:"completed",dependsOn:i ? ["research"] : [],progress:100,costAccrued:"1",etaMinutes:0,summary:"Saved output",
+    }));
+    return route.fulfill({json:{items,total:2,limit:100,offset:0,contract:"1"}});
+  });
+  await page.goto("/office");
+  const history = page.getByRole("region",{name:"Project history",exact:true});
+  await expect(history.getByRole("button",{name:/Receiving task — Review/})).toBeVisible();
+  await history.getByRole("button",{name:/Source result — Research/}).press("Enter");
+  await expect(page.locator(".office-map-node").filter({hasText:"Research"})).toHaveAttribute("aria-pressed","true");
+});
 
 test("Office scopes observations, recovers on reconnect and renders saved results", async ({page}) => {
   let outage = false;

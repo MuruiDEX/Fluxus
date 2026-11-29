@@ -193,6 +193,46 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/observability",
+      "response": "ProjectObservabilityResponse"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/observability/human-input",
+      "response": "ProjectHumanInputResponse"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/run",
+      "response": "ProjectRunResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/run/cancel",
+      "response": "ProjectRunResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/run/pause",
+      "response": "ProjectRunResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/run/resume",
+      "response": "ProjectRunResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/run/retry",
+      "response": "ProjectRunResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/projects/{project_id}/run/start",
+      "response": "ProjectRunResponse"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/businesses/{business_id}/projects/{project_id}/tasks",
       "response": "TaskListResponse"
     },
@@ -264,6 +304,28 @@
   ],
   "generated_by": "backend/scripts/gen_wire_manifest.py (do not hand-edit)",
   "schemas": {
+    "ActiveAttemptResponse": {
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "Literal"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentId",
+        "generation",
+        "status",
+        "taskId"
+      ]
+    },
     "ActivityListResponse": {
       "properties": {
         "contract": {
@@ -1720,6 +1782,176 @@
         "slug"
       ]
     },
+    "ObservabilityBlockedTask": {
+      "properties": {
+        "approvalId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "status": {
+          "type": "Literal"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approvalId",
+        "status",
+        "taskId"
+      ]
+    },
+    "ObservabilityQuestionState": {
+      "properties": {
+        "position": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "Literal"
+        }
+      },
+      "required": [
+        "position",
+        "status"
+      ]
+    },
+    "ObservationAttempt": {
+      "properties": {
+        "admittedAt": {
+          "default": null,
+          "nullable": true,
+          "type": "datetime"
+        },
+        "completedAt": {
+          "default": null,
+          "nullable": true,
+          "type": "datetime"
+        },
+        "confirmedCost": {
+          "default": null,
+          "nullable": true,
+          "type": "decimal-as-string"
+        },
+        "currency": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "endReason": {
+          "default": null,
+          "nullable": true,
+          "type": "Literal"
+        },
+        "failureCode": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "reservationStatus": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "terminalOutcome": {
+          "default": null,
+          "nullable": true,
+          "type": "Literal"
+        }
+      },
+      "required": [
+        "generation"
+      ]
+    },
+    "ObservationEventResponse": {
+      "properties": {
+        "actorAgentId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "approvalId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "approvalStatus": {
+          "nullable": true,
+          "type": "string"
+        },
+        "callIndex": {
+          "nullable": true,
+          "type": "integer"
+        },
+        "generation": {
+          "nullable": true,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "Literal"
+        },
+        "model": {
+          "nullable": true,
+          "type": "string"
+        },
+        "occurredAt": {
+          "type": "datetime"
+        },
+        "provider": {
+          "nullable": true,
+          "type": "string"
+        },
+        "recipientAgentId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "relatedTaskId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "sequence": {
+          "nullable": true,
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        },
+        "targetIntegration": {
+          "nullable": true,
+          "type": "string"
+        },
+        "taskId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "toolName": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "actorAgentId",
+        "approvalId",
+        "approvalStatus",
+        "callIndex",
+        "generation",
+        "id",
+        "kind",
+        "model",
+        "occurredAt",
+        "provider",
+        "recipientAgentId",
+        "relatedTaskId",
+        "sequence",
+        "status",
+        "targetIntegration",
+        "taskId",
+        "toolName"
+      ]
+    },
     "PackAgentResponse": {
       "properties": {
         "action": {
@@ -1995,6 +2227,49 @@
         "project"
       ]
     },
+    "ProjectHumanInputResponse": {
+      "properties": {
+        "answeredCount": {
+          "nullable": true,
+          "type": "integer"
+        },
+        "awaitingResponseCount": {
+          "nullable": true,
+          "type": "integer"
+        },
+        "blockedTasks": {
+          "type": "array"
+        },
+        "briefId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "contract": {
+          "default": "v1",
+          "type": "string"
+        },
+        "nextTaskCursor": {
+          "nullable": true,
+          "type": "string"
+        },
+        "questionCount": {
+          "nullable": true,
+          "type": "integer"
+        },
+        "questions": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "answeredCount",
+        "awaitingResponseCount",
+        "blockedTasks",
+        "briefId",
+        "nextTaskCursor",
+        "questionCount",
+        "questions"
+      ]
+    },
     "ProjectListResponse": {
       "properties": {
         "contract": {
@@ -2019,6 +2294,42 @@
         }
       },
       "required": []
+    },
+    "ProjectObservabilityResponse": {
+      "properties": {
+        "agentMessagesAvailable": {
+          "default": false,
+          "type": "Literal"
+        },
+        "attempts": {
+          "default": null,
+          "nullable": true,
+          "type": "array"
+        },
+        "contract": {
+          "default": "v1",
+          "type": "string"
+        },
+        "executionCoverage": {
+          "type": "Literal"
+        },
+        "historicalBackfill": {
+          "default": false,
+          "type": "Literal"
+        },
+        "items": {
+          "type": "array"
+        },
+        "nextCursor": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "executionCoverage",
+        "items",
+        "nextCursor"
+      ]
     },
     "ProjectPatch": {
       "properties": {
@@ -2130,6 +2441,86 @@
         "progress",
         "status",
         "title"
+      ]
+    },
+    "ProjectRunResponse": {
+      "properties": {
+        "activeAttempts": {
+          "default": [],
+          "type": "array"
+        },
+        "activeTaskGeneration": {
+          "default": null,
+          "nullable": true,
+          "type": "integer"
+        },
+        "activeTaskId": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "allowedActions": {
+          "type": "array"
+        },
+        "blockerId": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "contract": {
+          "default": "v1",
+          "type": "string"
+        },
+        "reasonCode": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "recoveredTaskGeneration": {
+          "default": null,
+          "nullable": true,
+          "type": "integer"
+        },
+        "retryTargetGeneration": {
+          "default": null,
+          "nullable": true,
+          "type": "integer"
+        },
+        "retryTargetTaskId": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "retryTaskId": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "runId": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "schedulingMode": {
+          "type": "Literal"
+        },
+        "state": {
+          "type": "Literal"
+        },
+        "updatedAt": {
+          "default": null,
+          "nullable": true,
+          "type": "datetime"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allowedActions",
+        "schedulingMode",
+        "state",
+        "version"
       ]
     },
     "ProjectWorkflowResponse": {

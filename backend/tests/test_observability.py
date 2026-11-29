@@ -155,7 +155,9 @@ async def test_retry_uses_new_generation_and_never_duplicates_events(
         usage=LlmUsage(reported=True, cost_estimate=Decimal("0.13")),
     )
     assert (await execute_task(session, provider, _request())).outcome == "completed"
+    before_duplicate = (await _timeline(api_client, task_id="t_1"))["attempts"]
     assert (await execute_task(session, provider, _request())).outcome == "already_completed"
+    assert (await _timeline(api_client, task_id="t_1"))["attempts"] == before_duplicate
     rows = (await _timeline(api_client))["items"]
     assert [e["generation"] for e in rows] == [2, 2, 2, 1, 1, 1]
     assert [e["status"] for e in rows if e["kind"] == "model_outcome"] == ["succeeded", "failed"]
@@ -170,6 +172,12 @@ async def test_retry_uses_new_generation_and_never_duplicates_events(
         head = await _timeline(api_client, **query)
         assert [attempt["generation"] for attempt in head["attempts"]] == [2, 1]
         assert all(attempt["admittedAt"] for attempt in head["attempts"])
+        assert [a["terminalOutcome"] for a in head["attempts"]] == ["completed", "failed"]
+        assert all(
+            datetime.fromisoformat(a["completedAt"]).utcoffset() is not None
+            for a in head["attempts"]
+        )
+        assert head["attempts"][1]["failureCode"] == "provider_error"
         assert head["attempts"][1]["confirmedCost"] is None
         assert head["attempts"][0]["confirmedCost"] == "0.13"
         assert head["attempts"][0]["currency"] == "USD"
@@ -234,6 +242,8 @@ async def test_projection_preserves_scope_keyset_order_and_current_membership(
     assert len(items) == 3
     scoped = {"task_id": "t_1", "generation": 1, "limit": 1}
     first = await _timeline(api_client, **scoped)
+    legacy, = first["attempts"]
+    assert legacy["terminalOutcome"] is legacy["completedAt"] is legacy["endReason"] is None
     cursor = first["nextCursor"]
     other = PATH.replace("proj_1", "proj_same_business")
     assert (await api_client.get(other, params={**scoped, "cursor": cursor})).status_code == 422

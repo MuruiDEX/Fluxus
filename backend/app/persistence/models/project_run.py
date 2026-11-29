@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKeyConstraint, Index, String, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistence.base import ID_LEN, Base, IdMixin, TimestampMixin
 from app.persistence.enums import literal_check
@@ -96,21 +96,28 @@ class ProjectRun(IdMixin, TimestampMixin, Base):
     retry_task_generation: Mapped[int | None]
     next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    extra_slots: Mapped[list["RunExtraSlot"]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin", order_by="RunExtraSlot.task_id",
+    )
+
     def active_attempts(self) -> dict[str, int]:
         attempts = {}
         if self.active_task_id is not None:
             attempts[self.active_task_id] = self.active_task_generation
         if self.second_task_id is not None:
             attempts[self.second_task_id] = self.second_task_generation
+        attempts.update((slot.task_id, slot.generation) for slot in self.extra_slots)
         return attempts
 
     def admit_attempt(self, task_id: str, generation: int) -> None:
+        if task_id in self.active_attempts():
+            raise ValueError("Task already admitted")
         if self.active_task_id is None:
             self.active_task_id, self.active_task_generation = task_id, generation
-        elif self.second_task_id is None and self.active_task_id != task_id:
+        elif self.second_task_id is None:
             self.second_task_id, self.second_task_generation = task_id, generation
         else:
-            raise ValueError("No free run slot for this task")
+            self.extra_slots.append(RunExtraSlot(task_id=task_id, generation=generation))
 
     def release_attempt(self, task_id: str) -> None:
         if task_id == self.active_task_id:
@@ -119,5 +126,39 @@ class ProjectRun(IdMixin, TimestampMixin, Base):
             self.active_task_generation = self.second_task_generation
             self.recovered_task_generation = self.second_recovered_generation
         elif task_id != self.second_task_id:
-            raise ValueError("Task is not active on this run")
+            slot = self.extra_slot(task_id)
+            self.extra_slots.remove(slot)
+            return
+        if self.extra_slots:
+            slot = self.extra_slots.pop(0)
+            self.second_task_id = slot.task_id
+            self.second_task_generation = slot.generation
+            self.second_recovered_generation = slot.recovered_generation
+            return
         self.second_task_id = self.second_task_generation = self.second_recovered_generation = None
+
+    def extra_slot(self, task_id: str) -> "RunExtraSlot":
+        return next(slot for slot in self.extra_slots if slot.task_id == task_id)
+
+
+class RunExtraSlot(Base):
+    """Outstanding managed attempts beyond the two compatibility slots."""
+
+    __tablename__ = "run_extra_slots"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "project_id"], ["project_runs.business_id", "project_runs.project_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "project_id", "task_id"],
+            ["tasks.business_id", "tasks.project_id", "tasks.id"],
+        ),
+        CheckConstraint("generation > 0 AND (recovered_generation IS NULL "
+                        "OR recovered_generation = generation + 1)"),
+    )
+    business_id: Mapped[str] = mapped_column(String(ID_LEN), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(ID_LEN), primary_key=True)
+    task_id: Mapped[str] = mapped_column(String(ID_LEN), primary_key=True)
+    generation: Mapped[int]
+    recovered_generation: Mapped[int | None]

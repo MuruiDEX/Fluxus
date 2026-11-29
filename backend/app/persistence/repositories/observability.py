@@ -175,6 +175,9 @@ async def task_attempts(
         select(
             hold.execution_generation,
             hold.created_at,
+            hold.attempt_end,
+            hold.failure_code,
+            hold.attempt_ended_at,
             hold.status,
             func.coalesce(usage.cost_amount, decision.amount),
             func.coalesce(usage.currency, decision.currency),
@@ -206,7 +209,7 @@ async def task_attempts(
             hold.execution_generation.is_not(None),
         )
     )
-    for generation, admitted, status, cost, currency, count in rows:
+    for generation, admitted, end, failure_code, ended_at, status, cost, currency, count in rows:
         if count != 1:
             # The scheduler also requires exactly one hold for a claimed generation.
             attempts[generation] = {"generation": generation}
@@ -214,6 +217,10 @@ async def task_attempts(
         attempts[generation] = dict(
             generation=generation,
             admittedAt=admitted,
+            failureCode=failure_code,
+            terminalOutcome=end if end in ("completed", "failed") else None,
+            completedAt=ended_at if end in ("completed", "failed") else None,
+            endReason=end if end in ("lease_expired", "reverted") else None,
             reservationStatus=status,
             confirmedCost=cost,
             currency=currency,

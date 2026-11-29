@@ -232,7 +232,7 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify(completion(content)));
       }
     };
-    if (marker && ["a1", "c1", "d1", "f1", "p1", "p2"].includes(marker) && !released.has(marker)) {
+    if (marker && ["a1", "c1", "d1", "f1", "p1", "p2", "p4"].includes(marker) && !released.has(marker)) {
       waiting.set(marker, reply);
       res.on("close", () => {
         if (waiting.get(marker) === reply) waiting.delete(marker);

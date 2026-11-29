@@ -25,6 +25,7 @@ from app.capabilities import (
     resolve_grants,
 )
 from app.capabilities.builtin import HANDLERS
+from app.capabilities.types import CapabilityError
 from app.core.config import Settings
 from app.execution.executor import ExecutionRequest, ExecutionResult, execute_task
 from app.llm.mock import MockProvider
@@ -37,7 +38,7 @@ from app.persistence.repositories.usage import UsageRepository
 from app.usage import pricing
 from app.usage.tariffs import Tariff
 from tests.conftest import login_as, seed_operator
-from tests.factories import BIZ, make_agent, make_task, make_world
+from tests.factories import BIZ, BIZ_OTHER, make_agent, make_project, make_task, make_world
 from tests.factories import agents as agents_repo
 from tests.factories import approvals as approvals_repo
 from tests.factories import brain as brain_repo
@@ -423,6 +424,20 @@ async def test_capability_mode_reserves_for_the_whole_bounded_loop(
     assert reservation.amount > single.cost
 
 
+async def test_unaffordable_handoff_never_calls_provider(session: AsyncSession) -> None:
+    _tariff()
+    await make_world(session)
+    await _grant(session, tools=["task.result"])
+    await make_task(session, "source", status="completed", summary="Prior output")
+    await make_task(session, status="not_started", depends_on=["source"])
+    await projects_repo.update(session, BIZ, "proj_1", {"ai_budget": Decimal("0.01")})
+    provider = MockProvider()
+    result = await _execute(session, provider, _req())
+    assert result.error_code == "budget_exceeded"
+    assert provider.calls == []
+    assert await _reservation_rows(session) == []
+
+
 async def test_capabilities_endpoint_reports_resolved_grants_only(
     session: AsyncSession, api_client: httpx.AsyncClient
 ) -> None:
@@ -457,7 +472,14 @@ async def test_capabilities_endpoint_reports_resolved_grants_only(
 
 async def test_read_handlers_are_project_scoped_and_bounded(session: AsyncSession) -> None:
     await make_world(session)
-    await make_task(session, status="working", summary="Seed notes")
+    await make_task(session, status="completed", summary="Verified result")
+    await make_task(session, "unfinished", status="working")
+    await make_task(session, "failed", status="failed")
+    await make_project(session, "sibling")
+    await make_task(session, "sibling_result", project_id="sibling", status="completed")
+    await make_world(session, BIZ_OTHER, project_id="foreign", agent_id="foreign_agent")
+    await make_task(session, "foreign_result", BIZ_OTHER, "foreign", "foreign_agent",
+                    status="completed")
     await brain_repo.create(
         session,
         BIZ,
@@ -485,15 +507,20 @@ async def test_read_handlers_are_project_scoped_and_bounded(session: AsyncSessio
     async with session.begin():
         context = await HANDLERS["business.context"](ctx, {})
         result = await HANDLERS["task.result"](ctx, {"task_id": "t_1"})
+        for task, code in (("unfinished", "result_unavailable"), ("failed", "result_unavailable"),
+                           ("sibling_result", "not_found"), ("foreign_result", "not_found")):
+            with pytest.raises(CapabilityError) as refused:
+                await HANDLERS["task.result"](ctx, {"task_id": task})
+            assert refused.value.code == code
         knowledge = await HANDLERS["knowledge.search"](ctx, {"query": "launch", "limit": 2})
 
     assert context.ok is True
     assert context.data is not None
     assert context.data["business"]["name"] == "Test Business"
     assert context.data["project"]["title"] == "P"
-    assert context.data["taskCounts"] == {"working": 1}
+    assert context.data["taskCounts"] == {"completed": 1, "working": 1, "failed": 1}
     assert result.ok is True and result.data is not None
-    assert result.data["summary"] == "Seed notes"
+    assert result.data["summary"] == "Verified result"
     assert knowledge.ok is True and knowledge.data is not None
     assert [item["id"] for item in knowledge.data["results"]] == ["br_1"]
 

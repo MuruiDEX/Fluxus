@@ -169,6 +169,8 @@ def build_plan_system_prompt() -> str:
             "  wire depends_on references within this plan.",
             "- depends_on may reference only keys defined in this plan, never",
             "  the task itself, and must not form a cycle.",
+            "- When a specialist needs another task's output, declare that dependency",
+            "  and choose a recipient marked as able to read task results when available.",
             "- A task needs a gate object only when a human must approve it;",
             "  otherwise omit gate entirely.",
             "- Task keys, statuses, ids, budgets-as-text, and progress are NOT",
@@ -185,7 +187,8 @@ def build_plan_user_prompt(goal: str, summary: dict, roster: list[dict]) -> str:
     lines = [f"Owner goal: {goal}", f"Approved brief: {_json.dumps(summary, sort_keys=True)}"]
     lines.append("Agent roster (id — name, role):")
     for agent in roster:
-        lines.append(f"- {agent.get('id')} — {agent.get('name')}, {agent.get('role')}")
+        grant = " (can read task results)" if agent.get("reads_task_results") else ""
+        lines.append(f"- {agent.get('id')} — {agent.get('name')}, {agent.get('role')}{grant}")
     lines.append("Produce the project plan as JSON.")
     return "\n".join(lines)
 

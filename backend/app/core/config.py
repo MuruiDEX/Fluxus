@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     execution_max_timeout_s: float = 300.0
     # Dedicated project worker settings. The API never starts a worker.
     execution_worker_concurrency: int = Field(default=2, ge=1, le=16)
-    max_active_tasks_per_project: int = Field(default=2, ge=1, le=2)
+    max_active_tasks_per_project: int = Field(default=2, ge=1, le=16)
     execution_worker_poll_s: float = Field(default=1.0, ge=0.1, le=60)
     execution_worker_drain_s: float = Field(default=30.0, ge=0, le=600)
     # --- Execution ownership lease (Stage 18 S2.2.4.2). ---

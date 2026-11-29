@@ -133,6 +133,12 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
             assert await conn.scalar(text("SELECT count(*) FROM projects")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM project_runs")) == 0
             assert await conn.scalar(text("SELECT count(*) FROM execution_events")) == 0
+        columns = await _column_names(mig_db_url, "budget_reservations")
+        assert {"attempt_end", "attempt_ended_at"} <= columns
+        command.downgrade(cfg, "0017_parallel_slot")
+        assert "attempt_end" not in await _column_names(mig_db_url, "budget_reservations")
+        command.upgrade(cfg, "head")
+        assert "run_extra_slots" in await _table_names(mig_db_url)
         event_indexes = await _index_names(mig_db_url, "execution_events")
         assert {
             "ix_execution_events_timeline", "ix_execution_events_task", "ix_execution_events_kind",
@@ -141,6 +147,7 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
         async with session_factory(engine)() as session, session.begin():
             await make_task(session, "first")
             await make_task(session, "second")
+            await make_task(session, "third")
             await session.execute(text(
                 "INSERT INTO project_runs (id, business_id, project_id, authorizing_user_id, "
                 "state, version, active_task_id, active_task_generation) "
@@ -157,6 +164,14 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
                 "UPDATE project_runs SET second_task_id = 'second', second_task_generation = 1 "
                 "WHERE id = 'legacy_run'"
             ))
+            await conn.execute(text(
+                "INSERT INTO run_extra_slots (business_id, project_id, task_id, generation) "
+                "VALUES (:biz, 'proj_1', 'third', 2)"
+            ), {"biz": BIZ})
+        with pytest.raises(RuntimeError, match="Drain extra execution slots"):
+            command.downgrade(cfg, "0018_attempt_end")
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM run_extra_slots WHERE task_id = 'third'"))
         with pytest.raises(RuntimeError, match="Drain second execution slots"):
             command.downgrade(cfg, "0016_execution_events")
         async with engine.begin() as conn:
