@@ -11,10 +11,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.persistence.enums import TaskStatus
+from app.persistence.enums import BrainSourceType, TaskStatus
 from app.persistence.exceptions import (
     AgentDisabledError,
     DanglingReferenceError,
@@ -884,39 +884,89 @@ class ApprovalRepository(BaseRepository[Approval]):
 class BrainRepository(BaseRepository[BrainEntry]):
     model = BrainEntry
 
+    @staticmethod
+    def _escape_like(term: str) -> str:
+        return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    def _filtered(
+        self,
+        stmt,  # type: ignore[no-untyped-def]
+        *,
+        category: str | None = None,
+        source_type: str | None = None,
+        project_id: str | None = None,
+        q: str | None = None,
+    ):
+        if category is not None:
+            stmt = stmt.where(BrainEntry.category == category)
+        if source_type is not None:
+            stmt = stmt.where(BrainEntry.source_type == source_type)
+        if project_id is not None:
+            stmt = stmt.where(BrainEntry.source_project_id == project_id)
+        if q is not None and q.strip():
+            pattern = f"%{self._escape_like(q.strip())}%"
+            stmt = stmt.where(
+                or_(
+                    BrainEntry.title.ilike(pattern, escape="\\"),
+                    BrainEntry.body.ilike(pattern, escape="\\"),
+                )
+            )
+        return stmt
+
     async def list(
         self,
         session: AsyncSession,
         business_id: str,
         *,
         category: str | None = None,
+        source_type: str | None = None,
+        project_id: str | None = None,
+        q: str | None = None,
         limit: int = 200,
         offset: int = 0,
     ) -> list[BrainEntry]:
-        """Entries of one business, stable id order; optional category filter."""
-        from sqlalchemy import select
-
+        """Entries of one business, stable id order; optional category/origin/project/query filters."""
         stmt = select(BrainEntry).where(BrainEntry.business_id == business_id)
-        if category is not None:
-            stmt = stmt.where(BrainEntry.category == category)
+        stmt = self._filtered(
+            stmt, category=category, source_type=source_type, project_id=project_id, q=q
+        )
         stmt = stmt.order_by(BrainEntry.id).limit(limit).offset(offset)
         res = await session.execute(stmt)
         return list(res.scalars().all())
 
     async def count(
-        self, session: AsyncSession, business_id: str, *, category: str | None = None
+        self,
+        session: AsyncSession,
+        business_id: str,
+        *,
+        category: str | None = None,
+        source_type: str | None = None,
+        project_id: str | None = None,
+        q: str | None = None,
     ) -> int:
-        from sqlalchemy import select
-
         stmt = (
             select(func.count())
             .select_from(BrainEntry)
             .where(BrainEntry.business_id == business_id)
         )
-        if category is not None:
-            stmt = stmt.where(BrainEntry.category == category)
+        stmt = self._filtered(
+            stmt, category=category, source_type=source_type, project_id=project_id, q=q
+        )
         res = await session.execute(stmt)
         return int(res.scalar_one())
+
+    async def project_titles(
+        self, session: AsyncSession, business_id: str, project_ids: set[str]
+    ) -> dict[str, str]:
+        """Resolve source project titles within the same business scope."""
+        if not project_ids:
+            return {}
+        stmt = select(Project.id, Project.title).where(
+            Project.business_id == business_id,
+            Project.id.in_(sorted(project_ids)),
+        )
+        res = await session.execute(stmt)
+        return {row[0]: row[1] for row in res.all()}
 
 
 class BriefRepository(BaseRepository[Brief]):
@@ -1222,6 +1272,9 @@ class FinalizationRepository:
                         "category": learning["category"],
                         "title": learning["title"],
                         "body": learning["body"],
+                        "source_type": BrainSourceType.PROJECT_LEARNING.value,
+                        "source_project_id": project.id,
+                        "source_brief_id": brief_id,
                     },
                 )
             )

@@ -65,6 +65,13 @@ class BrainCategory(StrEnum):
     RESULTS = "results"
 
 
+class BrainSourceType(StrEnum):
+    """Origin of a Business Brain entry; NULL means legacy/unrecorded."""
+
+    MANUAL = "manual"
+    PROJECT_LEARNING = "project_learning"
+
+
 class MarketplaceCategory(StrEnum):
     EMPLOYEE = "employee"
     PACK = "pack"

@@ -28,9 +28,11 @@ pattern. Cross-entity references resolve in-scope or 422 dangling_reference.
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.v1.executions import _factory, _settings, _task_responses
-from app.api.v1.reads import _brain_response, _business_response, _project_response
+from app.api.v1.reads import _brain_response, _brain_responses, _business_response, _project_response
 from app.api.v1.schemas import (
     BrainCreate,
+    BrainDeleteResponse,
+    BrainPatch,
     BrainResponse,
     BusinessPatch,
     BusinessResponse,
@@ -41,7 +43,7 @@ from app.api.v1.schemas import (
 )
 from app.core.auth import check_client_contract
 from app.core.identity import Identity, require_business, require_business_owner
-from app.persistence.enums import BrainCategory, ProjectStatus
+from app.persistence.enums import BrainCategory, BrainSourceType, ProjectStatus
 from app.persistence.exceptions import AgentDisabledError, DanglingReferenceError, new_id
 from app.persistence.repositories.base import (
     clamp_progress,
@@ -197,7 +199,13 @@ async def create_brain_entry(
                 entry = await _brain.create(
                     session,
                     business_id,
-                    {"id": new_id(), "category": body.category, "title": title, "body": body.body},
+                    {
+                        "id": new_id(),
+                        "category": body.category,
+                        "title": title,
+                        "body": body.body,
+                        "source_type": BrainSourceType.MANUAL.value,
+                    },
                 )
                 actor = await _actor_email(session, identity)
                 await _activity.append(
@@ -212,6 +220,92 @@ async def create_brain_entry(
                 return _brain_response(entry, settings.contract_version)
     except DanglingReferenceError as exc:  # pragma: no cover - business FK always exists in scope
         raise _dangling(exc) from exc
+
+
+@router.patch(
+    "/businesses/{business_id}/brain/{entry_id}",
+    response_model=BrainResponse,
+    dependencies=_GUARD,
+)
+async def patch_brain_entry(
+    business_id: str,
+    entry_id: str,
+    body: BrainPatch,
+    request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008 - FastAPI idiom
+):
+    settings = _settings(request)
+    factory = _factory(request)
+    if body.category is not None and body.category not in {c.value for c in BrainCategory}:
+        raise _invalid_enum(f"Unknown brain category: {body.category!r}.")
+    patch: dict = {}
+    if body.category is not None:
+        patch["category"] = body.category
+    if body.title is not None:
+        title = body.title.strip()
+        if not title:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "validation_error", "message": "Brain title must be non-empty."},
+            )
+        patch["title"] = title
+    if body.body is not None:
+        patch["body"] = body.body
+    async with factory() as session:
+        async with session.begin():
+            entry = await _brain.get(session, business_id, entry_id)
+            if entry is None:
+                raise HTTPException(status_code=404, detail="Brain entry not found in scope.")
+            if patch:
+                for key, value in patch.items():
+                    setattr(entry, key, value)
+                await session.flush()
+                await session.refresh(entry)
+            actor = await _actor_email(session, identity)
+            await _activity.append(
+                session,
+                business_id,
+                {
+                    "agent_name": actor,
+                    "kind": "system",
+                    "text": f"Brain entry {entry.id} updated by {actor}.",
+                },
+            )
+            (response,) = await _brain_responses(
+                session, business_id, [entry], settings.contract_version
+            )
+            return response
+
+
+@router.delete(
+    "/businesses/{business_id}/brain/{entry_id}",
+    response_model=BrainDeleteResponse,
+    dependencies=_GUARD,
+)
+async def delete_brain_entry(
+    business_id: str,
+    entry_id: str,
+    request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008 - FastAPI idiom
+):
+    settings = _settings(request)
+    factory = _factory(request)
+    async with factory() as session:
+        async with session.begin():
+            deleted = await _brain.delete(session, business_id, entry_id)
+            if not deleted:
+                raise HTTPException(status_code=404, detail="Brain entry not found in scope.")
+            actor = await _actor_email(session, identity)
+            await _activity.append(
+                session,
+                business_id,
+                {
+                    "agent_name": actor,
+                    "kind": "system",
+                    "text": f"Brain entry {entry_id} deleted by {actor}.",
+                },
+            )
+            return BrainDeleteResponse(id=entry_id, deleted=True, contract=settings.contract_version)
 
 
 @router.patch(

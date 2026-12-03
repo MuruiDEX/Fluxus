@@ -92,6 +92,21 @@
       "response": "BrainResponse"
     },
     {
+      "method": "DELETE",
+      "path": "/api/v1/businesses/{business_id}/brain/{entry_id}",
+      "response": "BrainDeleteResponse"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/brain/{entry_id}",
+      "response": "BrainResponse"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/businesses/{business_id}/brain/{entry_id}",
+      "response": "BrainResponse"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/businesses/{business_id}/briefs",
       "response": "BriefResponse"
@@ -803,6 +818,24 @@
         "title"
       ]
     },
+    "BrainDeleteResponse": {
+      "properties": {
+        "contract": {
+          "default": "v1",
+          "type": "string"
+        },
+        "deleted": {
+          "default": true,
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
     "BrainListResponse": {
       "properties": {
         "contract": {
@@ -828,6 +861,26 @@
       },
       "required": []
     },
+    "BrainPatch": {
+      "properties": {
+        "body": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "category": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "title": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": []
+    },
     "BrainResponse": {
       "properties": {
         "body": {
@@ -844,10 +897,38 @@
           "default": "v1",
           "type": "string"
         },
+        "createdAt": {
+          "default": "",
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
+        "sourceBriefId": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "sourceProjectId": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "sourceProjectTitle": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "sourceType": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
         "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "default": "",
           "type": "string"
         },
         "updatedLabel": {

@@ -28,7 +28,7 @@ from app.api.v1.schemas import (
 )
 from app.core.auth import check_client_contract
 from app.core.identity import require_business
-from app.persistence.enums import BrainCategory
+from app.persistence.enums import BrainCategory, BrainSourceType
 from app.persistence.repositories.concrete import (
     ActivityRepository,
     AgentRepository,
@@ -154,7 +154,13 @@ def _activity_response(event, contract: str) -> ActivityResponse:
     )
 
 
-def _brain_response(entry, contract: str) -> BrainResponse:
+def _brain_response(
+    entry,
+    contract: str,
+    project_titles: dict[str, str] | None = None,
+) -> BrainResponse:
+    project_id = getattr(entry, "source_project_id", None)
+    project_title = (project_titles or {}).get(project_id) if project_id else None
     return BrainResponse(
         id=entry.id,
         businessId=entry.business_id,
@@ -162,8 +168,24 @@ def _brain_response(entry, contract: str) -> BrainResponse:
         title=entry.title,
         body=entry.body,
         updatedLabel=entry.updated_label,
+        sourceType=getattr(entry, "source_type", None),
+        sourceProjectId=project_id,
+        sourceProjectTitle=project_title,
+        sourceBriefId=getattr(entry, "source_brief_id", None),
+        createdAt=_at_iso(getattr(entry, "created_at", None)),
+        updatedAt=_at_iso(getattr(entry, "updated_at", None)),
         contract=contract,
     )
+
+
+async def _brain_responses(session, business_id: str, rows: list, contract: str) -> list[BrainResponse]:
+    project_ids = {
+        row.source_project_id
+        for row in rows
+        if getattr(row, "source_project_id", None)
+    }
+    titles = await _brain.project_titles(session, business_id, project_ids)
+    return [_brain_response(row, contract, titles) for row in rows]
 
 
 async def _require_project(session, business_id: str, project_id: str):
@@ -368,6 +390,9 @@ async def list_brain(
     limit: int = _LIMIT,
     offset: int = _OFFSET,
     category: str | None = Query(default=None),
+    source_type: str | None = Query(default=None),
+    project_id: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=200),
 ):
     settings = _settings(request)
     factory = _factory(request)
@@ -376,15 +401,57 @@ async def list_brain(
             status_code=422,
             detail={"code": "invalid_enum", "message": f"Unknown brain category: {category!r}."},
         )
-    async with factory() as session:
-        rows = await _brain.list(
-            session, business_id, category=category, limit=limit, offset=offset
+    if source_type is not None and source_type not in {s.value for s in BrainSourceType}:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_enum",
+                "message": f"Unknown brain source type: {source_type!r}.",
+            },
         )
-        total = await _brain.count(session, business_id, category=category)
+    async with factory() as session:
+        if project_id is not None:
+            await _require_project(session, business_id, project_id)
+        rows = await _brain.list(
+            session,
+            business_id,
+            category=category,
+            source_type=source_type,
+            project_id=project_id,
+            q=q,
+            limit=limit,
+            offset=offset,
+        )
+        total = await _brain.count(
+            session,
+            business_id,
+            category=category,
+            source_type=source_type,
+            project_id=project_id,
+            q=q,
+        )
         return BrainListResponse(
-            items=[_brain_response(e, settings.contract_version) for e in rows],
+            items=await _brain_responses(session, business_id, rows, settings.contract_version),
             total=total,
             limit=limit,
             offset=offset,
             contract=settings.contract_version,
         )
+
+
+@router.get(
+    "/businesses/{business_id}/brain/{entry_id}",
+    response_model=BrainResponse,
+    dependencies=_GUARD,
+)
+async def read_brain(business_id: str, entry_id: str, request: Request):
+    settings = _settings(request)
+    factory = _factory(request)
+    async with factory() as session:
+        entry = await _brain.get(session, business_id, entry_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Brain entry not found in scope.")
+        (response,) = await _brain_responses(
+            session, business_id, [entry], settings.contract_version
+        )
+        return response

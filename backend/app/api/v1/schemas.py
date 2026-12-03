@@ -368,6 +368,12 @@ class BrainResponse(Contracted):
     title: str
     body: str = ""
     updated_label: str = Field(default="", alias="updatedLabel")
+    source_type: str | None = Field(default=None, alias="sourceType")
+    source_project_id: str | None = Field(default=None, alias="sourceProjectId")
+    source_project_title: str | None = Field(default=None, alias="sourceProjectTitle")
+    source_brief_id: str | None = Field(default=None, alias="sourceBriefId")
+    created_at: str = Field(default="", alias="createdAt")
+    updated_at: str = Field(default="", alias="updatedAt")
 
 
 class BusinessListResponse(Contracted):
@@ -626,6 +632,21 @@ class BrainCreate(BaseModel):
     category: str
     title: str = Field(min_length=1, max_length=300)
     body: str = ""
+
+
+class BrainPatch(BaseModel):
+    """Edit an authorized Brain entry's content; provenance fields are server-owned."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    category: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    body: str | None = None
+
+
+class BrainDeleteResponse(Contracted):
+    id: str
+    deleted: bool = True
 
 
 class BusinessPatch(BaseModel):
