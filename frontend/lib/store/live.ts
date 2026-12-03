@@ -34,6 +34,7 @@ import {
   isAbortError,
   type ApiPage,
   type BrainCategory,
+  type BrainFilter,
 } from "@/lib/api";
 import type { SessionStatus } from "@/lib/store/auth";
 import {
@@ -1114,12 +1115,10 @@ export const useLiveAgent = create<LiveAgentState>((set) => ({
 // Brain entries (read-only; category filter passes straight to the API)
 // ---------------------------------------------------------------------------
 
-export interface LiveBrainScope {
-  businessId: string;
-  category?: BrainCategory;
-}
+export type LiveBrainScope = BrainFilter & { businessId: string };
 
 interface LiveBrainState {
+  scope: LiveBrainScope | null;
   status: LiveLoadStatus;
   businessId: string | null;
   category: BrainCategory | null;
@@ -1133,6 +1132,7 @@ interface LiveBrainState {
 const brainCtl = createCtl();
 
 const idleBrain = {
+  scope: null,
   status: "idle" as const,
   businessId: null,
   category: null,
@@ -1151,6 +1151,7 @@ export const useLiveBrain = create<LiveBrainState>((set) => ({
         status: "loading",
         businessId: scope.businessId,
         category: scope.category ?? null,
+        scope,
         entries: [],
         total: 0,
         error: null,
@@ -1158,7 +1159,7 @@ export const useLiveBrain = create<LiveBrainState>((set) => ({
       async (signal) => {
         const page = await apiListBrain(
           scope.businessId,
-          { category: scope.category, limit: 200 },
+          { limit: 200, ...scope },
           { signal },
         );
         return {

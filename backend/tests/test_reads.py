@@ -318,8 +318,16 @@ async def test_brain_list_category_filter(
     assert [e["id"] for e in body["items"]] == ["br_1", "br_2"]
     entry = body["items"][0]
     assert sorted(entry.keys()) == sorted(
-        ["id", "businessId", "category", "title", "body", "updatedLabel", "contract"]
+        [
+            "id", "businessId", "category", "title", "body", "updatedLabel", "contract",
+            "sourceType", "sourceProjectId", "sourceProjectTitle", "sourceBriefId",
+            "createdAt", "updatedAt",
+        ]
     )
+    assert all(entry[key] is None for key in (
+        "sourceType", "sourceProjectId", "sourceProjectTitle", "sourceBriefId",
+    ))
+    assert entry["createdAt"] and entry["updatedAt"]
 
     goals = await api_client.get(f"{_biz_url()}/brain?category=goals")
     assert goals.status_code == 200

@@ -128,8 +128,19 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
     try:
         async with session_factory(engine)() as session, session.begin():
             await make_world(session)
+        command.upgrade(cfg, "0019_run_extra_slots")
+        async with engine.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO brain_entries (id, business_id, category, title, body, updated_label) "
+                "VALUES ('legacy_brain', :biz, 'knowledge', 'Legacy', 'Keep this', '')"
+            ), {"biz": BIZ})
         command.upgrade(cfg, "head")
         async with engine.connect() as conn:
+            legacy = (await conn.execute(text(
+                "SELECT body, source_type, source_project_id, source_brief_id FROM brain_entries "
+                "WHERE id = 'legacy_brain'"
+            ))).one()
+            assert tuple(legacy) == ("Keep this", None, None, None)
             assert await conn.scalar(text("SELECT count(*) FROM projects")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM project_runs")) == 0
             assert await conn.scalar(text("SELECT count(*) FROM execution_events")) == 0

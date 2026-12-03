@@ -151,6 +151,24 @@ Development alternative: `npm run dev` (port 3000) + backend as above.
 E2E against production builds: `npm run test:e2e` (DEMO) and
 `npm run test:e2e:live` (LIVE backend + Postgres + stub LLM, test-only).
 
+### Public Demo 0.1
+
+Host the frontend on a separate public origin with build-time `NEXT_PUBLIC_APP_MODE=demo`.
+From `frontend/`, run `npm ci` and `node scripts/build.mjs demo` with the repository's supported Node version.
+On a standalone Node host, copy `public/` and `.next/static/` into `.next/standalone/public/` and
+`.next/standalone/.next/static/`, then run `node .next/standalone/server.js` behind HTTPS.
+Set `PORT` to the platform's assigned port and `HOSTNAME=0.0.0.0` if the platform requires it.
+
+Keep `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_ALLOW_INSECURE_API` unset for this deployment.
+Use a clean build environment with only repository synthetic fixtures. The demo needs only the frontend
+and the public mode setting. Database URLs, provider keys, customer data, and the LIVE API proxy belong
+outside the demo environment and deployment bundle.
+
+Use synthetic inputs during the public walkthrough. Submit a Northstar Fitness goal via Ask Fluxus, answer Team Lead, and launch the plan.
+Open AI Office and let both simulated tasks finish. Return to the project, open the final report, and follow
+the saved knowledge link through Business Brain back to its source. Check that the network log has zero
+`/api/v1/` calls. Reload to restore the seeded demo state.
+
 ## 7. NEXT_PUBLIC_API_URL
 
 Public, baked at `npm run build` time. Local: `http://127.0.0.1:8000`.

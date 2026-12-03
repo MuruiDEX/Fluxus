@@ -64,22 +64,20 @@ function Wizard() {
         title: goal.length > 48 ? `${goal.slice(0, 48)}…` : goal,
         goal,
         status: "in_progress",
-        progress: 8,
+        progress: 0,
         budget: 20000,
         aiBudget: 20,
-        aiSpent: 0.4,
-        deadline: "30 Aug 2026",
-        teamIds: ["ag_lead", "ag_market", "ag_comp", "ag_cfo", "ag_brand"],
+        aiSpent: 0,
+        deadline: "",
+        teamIds: ["ag_lead", "ag_market", "ag_brand"],
         milestones: [
           { label: "Market research", done: false },
           { label: "Brand identity", done: false },
-          { label: "Website and booking system", done: false },
-          { label: "Launch", done: false },
         ],
       },
       [
-        { id: `${id}_research`, businessId: "biz_northstar", projectId: id, title: "Market Research", ownerAgentId: "ag_market", status: "working", progress: 12, dependsOn: [], costAccrued: 0.2, etaMinutes: 14, summary: "Team Lead spun up from your goal." },
-        { id: `${id}_brand`, businessId: "biz_northstar", projectId: id, title: "Brand Identity", ownerAgentId: "ag_brand", status: "working", progress: 5, dependsOn: [], costAccrued: 0.2, etaMinutes: 20, summary: "First concepts after audience brief." },
+        { id: `${id}_research`, businessId: "biz_northstar", projectId: id, title: "Market Research", ownerAgentId: "ag_market", status: "not_started", progress: 0, dependsOn: [], costAccrued: 0, etaMinutes: 14, summary: "Sample finding: evening small-group sessions fit the Northstar audience." },
+        { id: `${id}_brand`, businessId: "biz_northstar", projectId: id, title: "Brand Identity", ownerAgentId: "ag_brand", status: "waiting_dependency", progress: 0, dependsOn: [`${id}_research`], costAccrued: 0, etaMinutes: 20, summary: "Sample recommendation: position Northstar around evening small-group coaching, using the Market Research finding." },
       ],
     );
     push({ at: "now", agentName: "Team Lead", text: `Assembled team for: ${goal}`, kind: "system" });
@@ -88,7 +86,7 @@ function Wizard() {
 
   return (
     <>
-      <PageHeader title="New Project" sub="Team Lead turns your goal into a brief, a team and a plan." />
+      <PageHeader title="New Project" sub="Demo Team Lead builds a simulated plan using the Northstar Fitness sample." />
       <div className="grid gap-3 xl:grid-cols-[1fr_320px]">
         <Card className="p-6">
           <AnimatePresence mode="wait">
@@ -195,7 +193,7 @@ function Wizard() {
                 </div>
                 <h3 className="mb-2 mt-5 text-[14px] font-bold">Recommended team</h3>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {agents.filter((a) => ["ag_lead", "ag_market", "ag_cfo", "ag_brand"].includes(a.id)).map((a) => (
+                  {agents.filter((a) => ["ag_lead", "ag_market", "ag_brand"].includes(a.id)).map((a) => (
                     <div key={a.id} className="flex items-center gap-2.5 rounded-xl border border-mist-200 p-2.5 dark:border-white/10">
                       <Avatar name={a.name} hue={a.avatarHue} size={30} />
                       <div><p className="text-[13px] font-semibold">{a.role}</p><p className="text-[11.5px] text-ink-400">{a.responsibilities[0]}</p></div>
@@ -220,7 +218,7 @@ function Wizard() {
                   )}
                 </div>
                 <div className="mt-4">
-                  <div className="mb-1 flex justify-between text-[12px] text-ink-500"><span>Estimated AI cost: $11–14 of $20 budget</span><span>Plan ready</span></div>
+                  <div className="mb-1 flex justify-between text-[12px] text-ink-500"><span>Simulated AI budget: $20</span><span>Plan ready</span></div>
                   <ProgressBar value={65} />
                 </div>
                 <div className="mt-4 flex gap-2">

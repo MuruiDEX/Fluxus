@@ -12,7 +12,7 @@ import { TaskRunButton } from "@/components/system/TaskRun";
 import { UsagePanel } from "@/components/system/UsagePanel";
 import { useSession } from "@/lib/store/auth";
 import { isLiveContext, useLiveAgents, useLiveApprovals, useLiveProject, useLiveTasks } from "@/lib/store/live";
-import { useAgents, useApprovals, useProjects } from "@/lib/store/app";
+import { useAgents, useApprovals, useBrain, useProjects } from "@/lib/store/app";
 import { PROJECT_STATUS_BADGE_TONE, projectStatusView } from "@/lib/project-status";
 import { cn } from "@/lib/cn";
 import type { Agent, Approval, Project, Task } from "@/lib/domain/types";
@@ -29,6 +29,7 @@ function ProjectLayout({
   engineSlot,
   renderTaskAction,
   projectEditSlot,
+  reportSlot,
   managed = false,
 }: {
   project: Project;
@@ -40,6 +41,7 @@ function ProjectLayout({
   renderTaskAction?: (task: Task) => ReactNode;
   /** LIVE-only slot (project edit). DEMO callers omit it. */
   projectEditSlot?: ReactNode;
+  reportSlot?: ReactNode;
   managed?: boolean;
 }) {
   const [tab, setTab] = useState<(typeof tabs)[number]>("Overview");
@@ -74,6 +76,7 @@ function ProjectLayout({
         }
       />
 
+      {reportSlot}
       <div className="flex gap-1 overflow-x-auto border-b border-mist-200 dark:border-white/10">
         {tabs.map((t) => (
           <button
@@ -130,8 +133,7 @@ function ProjectLayout({
             <div className="grid gap-2 sm:grid-cols-2">
               {projectTasks.map((t) => {
                 const a = agentOf(t.ownerAgentId);
-                const blocked = t.status !== "completed" && (managed
-                  ? t.dependsOn.some((dep) => !completed.has(dep)) : t.dependsOn.length > 0);
+                const blocked = t.status !== "completed" && t.dependsOn.some((dep) => !completed.has(dep));
                 return (
                   <div key={t.id} className="rounded-2xl border border-mist-200 p-3 dark:border-white/10">
                     <div className="flex items-start justify-between gap-2">
@@ -201,7 +203,8 @@ function ProjectLayout({
 }
 
 function DemoProjectDetail({ id }: { id: string }) {
-  const { projects, tasks } = useProjects();
+  const { projects, tasks, activeProjectId } = useProjects();
+  const report = useBrain((s) => s.entries.find((entry) => entry.id === `brain_${id}_final`));
   const agents = useAgents((s) => s.agents);
   const approvals = useApprovals((s) => s.approvals);
   const project = useMemo(() => projects.find((p) => p.id === id), [projects, id]);
@@ -229,13 +232,31 @@ function DemoProjectDetail({ id }: { id: string }) {
     );
   }
 
+  const milestones = project.milestones.map((milestone) => ({
+    ...milestone,
+    done: milestone.done || projectTasks.some((task) =>
+      task.status === "completed" && task.title.toLowerCase() === milestone.label.toLowerCase()
+    ),
+  }));
+
   return (
     <ProjectLayout
-      project={project}
+      project={{ ...project, milestones }}
       projectTasks={projectTasks}
       agents={agents}
       approvals={approvals}
-      engineSlot={<EngineControls scope={{ businessId: project.businessId, projectId: project.id }} compact />}
+      badge={<Badge tone="neutral">Simulated</Badge>}
+      engineSlot={<>
+        <EngineControls scope={{ businessId: project.businessId, projectId: project.id }} compact />
+        {activeProjectId === project.id && <GhostLink href="/office">View AI Office</GhostLink>}
+      </>}
+      reportSlot={project.status === "completed" && report && (
+        <Card className="space-y-2 p-4">
+          <h2 className="text-heading-sm font-semibold">Final report · Demo</h2>
+          <p className="whitespace-pre-wrap break-words text-body-sm text-fg-muted">{report.body}</p>
+          <GhostLink href="/brain">View saved knowledge</GhostLink>
+        </Card>
+      )}
     />
   );
 }

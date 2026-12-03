@@ -127,6 +127,15 @@ async def test_workforce_handoff(session, api_client, test_engine, monkeypatch):
         outputs = {t["id"]: t["summary"] for t in final.json()["report"]["completed_tasks"]}
         assert outputs == {source: evidence, target: f"Decision based on evidence: {evidence}"}
 
+        learned = await api_client.get(f"/api/v1/businesses/{BIZ}/brain", params={
+            "source_type": "project_learning", "project_id": created["project"]["id"],
+        })
+        assert learned.status_code == 200
+        (entry,) = learned.json()["items"]
+        assert entry["sourceProjectId"] == created["project"]["id"]
+        assert entry["sourceProjectTitle"] == created["project"]["title"]
+        assert entry["sourceBriefId"] == brief and entry["body"] == learning
+
         plan["tasks"] = [dict(first, owner_agent_id="recipient", title="Find prior guidance")]
         _, later = await plan_project(plan)
         later_project = f"{projects}/{later['project']['id']}"

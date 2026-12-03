@@ -161,10 +161,10 @@ test.describe.serial("LIVE core workflow", () => {
 
   test("manual Brain entry persists across reload", async ({ page }) => {
     await page.goto("/brain");
-    await expect(page.getByText("Server memory for your business")).toBeVisible({
+    await expect(page.getByText("Company knowledge and learnings from completed projects.")).toBeVisible({
       timeout: 30_000,
     });
-    await page.getByRole("button", { name: "Add note" }).click();
+    await page.getByRole("button", { name: "Add knowledge" }).click();
     await page.getByPlaceholder("Title").fill("E2E memory probe");
     await page.getByPlaceholder("What should the team remember?").fill("LIVE workflow verified.");
     await page.getByRole("button", { name: "Save to Business Brain" }).click();
@@ -173,6 +173,22 @@ test.describe.serial("LIVE core workflow", () => {
     await expect(page.getByText("E2E memory probe").first()).toBeVisible();
     await page.reload();
     await expect(page.getByText("E2E memory probe").first()).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("textbox", { name: "Search knowledge" }).fill("E2E memory probe");
+    await page.getByRole("combobox", { name: "Source" }).selectOption("manual");
+    await page.getByText("E2E memory probe", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("dialog", { name: "Edit knowledge" }).getByLabel("Memory").fill("Updated LIVE knowledge.");
+    await page.getByRole("button", { name: "Save knowledge" }).click();
+    await expect(page.getByRole("dialog", { name: "Edit knowledge" })).toHaveCount(0);
+    await page.getByText("E2E memory probe", { exact: true }).click();
+    await expect(page.getByText("Updated LIVE knowledge.")).toBeVisible();
+    await page.reload();
+    await page.getByRole("textbox", { name: "Search knowledge" }).fill("Updated LIVE knowledge");
+    await page.getByText("E2E memory probe", { exact: true }).click();
+    await expect(page.getByText("Updated LIVE knowledge.")).toBeVisible();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("button", { name: "Delete entry" }).click();
+    await expect(page.getByText("No knowledge matches these filters.")).toBeVisible();
   });
 });
 

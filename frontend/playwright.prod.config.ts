@@ -16,7 +16,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "npm run build:demo && npm run start -- -p 3211",
+    command: "node scripts/build.mjs demo && node node_modules/next/dist/bin/next start --port 3211",
     url: "http://127.0.0.1:3211/",
     reuseExistingServer: false,
     timeout: 300_000,

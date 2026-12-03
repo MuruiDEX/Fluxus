@@ -3,7 +3,7 @@
 Covers: success shapes + audit events, invalid enum/body, forbidden
 executor-derived fields (status/progress/cost/ai_spent), dangling refs,
 anonymous 401, missing CSRF 403, foreign scope 404, missing 404, spend
-invariant preservation. No DELETE exists in this slice by design.
+invariant preservation, Brain edits, search and deletion.
 """
 
 from decimal import Decimal
@@ -555,3 +555,38 @@ async def test_writes_preserve_spend_invariant(
     assert res.json()["costAccrued"] in ("0", "0.00", 0, 0.0)
     proj = await projects_repo.get(session, BIZ, "proj_1")
     assert proj is not None and float(proj.ai_spent) == 0.0
+
+
+async def test_brain_manage_and_filter(session, api_client):
+    headers = await _authed(session, api_client)
+    await make_world(session, BIZ_OTHER)
+    await brain_repo.create(session, BIZ_OTHER, {
+        "id": "foreign_note", "category": "knowledge", "title": "Pilot 30%", "body": "Private",
+    })
+    await session.commit()
+    collection = _brain_url()
+    created = await api_client.post(collection, headers=headers, json={
+        "title": "Pilot 30%", "category": "knowledge", "body": "Original",
+    })
+    assert created.status_code == 201
+    assert created.json()["sourceType"] == "manual"
+    entry_id = created.json()["id"]
+    item = f"{collection}/{entry_id}"
+    changed = await api_client.patch(item, headers=headers, json={"body": "Updated"})
+    assert changed.status_code == 200
+    assert changed.json()["sourceType"] == "manual"
+    filtered = await api_client.get(collection, params={
+        "q": "30%", "category": "knowledge", "source_type": "manual",
+    })
+    assert filtered.status_code == 200
+    (entry,) = filtered.json()["items"]
+    assert entry["id"] == entry_id and entry["body"] == "Updated"
+    assert (await api_client.get(collection, params={"q": "%30_"})).json()["total"] == 0
+    foreign = f"{collection}/foreign_note"
+    refused = await api_client.patch(foreign, headers=headers, json={"body": "Mutated"})
+    assert refused.status_code == 404
+    assert (await api_client.delete(foreign, headers=headers)).status_code == 404
+    assert (await api_client.delete(item)).status_code == 403
+    assert (await api_client.delete(item, headers=headers)).json()["deleted"] is True
+    assert (await api_client.get(collection)).json()["total"] == 0
+    assert (await api_client.delete(item, headers=headers)).status_code == 404

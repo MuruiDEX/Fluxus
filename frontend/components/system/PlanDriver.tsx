@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
+import Link from "next/link";
 import {
   ApiError,
   apiFinalizeBrief,
@@ -513,6 +514,7 @@ export function FinalReportView({ result }: { result: ApiFinalize }) {
               {l.title} — {l.body}
             </p>
           ))}
+          <Link href="/brain" className="text-caption text-brand underline">View saved knowledge</Link>
         </div>
       )}
       <p className="text-[11px] text-ink-400">

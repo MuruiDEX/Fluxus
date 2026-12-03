@@ -122,7 +122,7 @@ export function BrainCreateButton({ businessId }: { businessId: string }) {
   return (
     <>
       <GhostButton onClick={() => setOpen(true)}>
-        <Plus className="h-4 w-4" /> Add note
+        <Plus className="h-4 w-4" /> Add knowledge
       </GhostButton>
       <AnimatePresence>
         {open && <BrainCreateForm businessId={businessId} onClose={() => setOpen(false)} />}

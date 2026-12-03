@@ -110,7 +110,28 @@ interface BrainState {
 
 export const useBrain = create<BrainState>((set) => ({
   entries: seedBrain,
-  addEntry: (e) => set((s) => ({ entries: [e, ...s.entries] })),
+  addEntry: (entry) => {
+    const { projects, tasks } = useProjects.getState();
+    // The simulator emits a stable final-report ID. Attach provenance when saving it.
+    const project = projects.find((item) =>
+      item.businessId === entry.businessId && entry.id === `brain_${item.id}_final`
+    );
+    if (!project) {
+      set((s) => ({ entries: [entry, ...s.entries] }));
+      return;
+    }
+    const outcomes = tasks.filter((task) =>
+      task.businessId === entry.businessId && task.projectId === project.id && task.status === "completed"
+    ).map((task) => `${task.title} — ${task.summary}`);
+    const report: BrainEntry = {
+      ...entry,
+      sourceType: "project_learning",
+      sourceProjectId: project.id,
+      sourceProjectTitle: project.title,
+      body: [entry.body, ...outcomes].join("\n\n"),
+    };
+    set((s) => ({ entries: [report, ...s.entries] }));
+  },
 }));
 
 interface MarketState {
