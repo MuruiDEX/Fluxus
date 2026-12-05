@@ -1,5 +1,5 @@
 const { BrowserWindow, dialog, ipcMain, shell } = require("electron");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createWorkspaces, isWindowsUserProfile, MAX_BYTES, MAX_ENTRIES } = require("./workspaces.cjs");
 const { createLocalRuntime } = require("./local-runtime.cjs");
@@ -187,8 +187,12 @@ function workspaceMenu(main, origin, clientSession, profile) {
       switch (command.action) {
         case "list": return {
           ...(await workspaces.list(root, relative)), usage: await workspaces.usage(root),
-          maxBytes: MAX_BYTES, maxEntries: MAX_ENTRIES, root,
+          maxBytes: MAX_BYTES, maxEntries: MAX_ENTRIES, root, businessRoot: dirname(dirname(root)),
         };
+        case "openProjectFolder": {
+          if (await shell.openPath(root)) throw new Error("Windows Explorer could not open the project folder.");
+          return {};
+        }
         case "preview": return workspaces.snapshot(root, relative);
         case "applyText": return workspaces.applyText(
           root, relative, command.text, command.revision,

@@ -15,11 +15,9 @@
     <section class="controls" aria-label="Workspace scope">
       <label>Business <select id="business"></select></label>
       <label>Project <select id="project"></select></label>
-      <button id="businessFolder" type="button" disabled>Choose business folder</button>
-      <button id="projectFolder" type="button" disabled>Connect project folder</button>
       <button id="refresh" type="button">Refresh session</button>
     </section>
-    <p>Fluxus uses a managed folder in your Windows profile. External folder connections are disabled.</p>
+    <p>Fluxus keeps business and project files in your Windows profile. External folder connections are disabled because other programs can change those folders while Fluxus is working.</p>
     <section class="workspace" aria-label="Local Runtime">
       <h2>Local Runtime</h2>
       <p id="runtimeStatus">Choose a business to manage this desktop.</p>
@@ -29,17 +27,22 @@
       <p id="runtimeDelivery" role="status"></p>
       <ul id="runtimeHistory" aria-label="Recent workspace operations"></ul>
       <form id="runtimePermissions" hidden>
+        <p id="savedPermissions" role="status"></p>
         <label><input id="runtimeRead" type="checkbox"> Allow reading this project folder</label>
         <label><input id="runtimeWrite" type="checkbox"> Allow proposing writes that require confirmation</label>
-        <button type="submit">Save permissions</button>
+        <button type="submit" value="save">Save permissions</button>
+        <button type="submit" value="revoke" id="revokeProjectAccess">Revoke project access</button>
       </form>
+      <p id="recoveryHelp" hidden>Open the project folder and compare the file with the proposed change in the task. Keep any file you cannot identify. Refresh the session to check recovery again. Retry only after confirming the previous write did not take effect.</p>
     </section>
     <section id="fileWorkspace" class="workspace" hidden>
       <div class="header">
         <h2 id="path">Files</h2>
         <p id="usage"></p>
       </div>
-      <p id="workspaceRoot" class="workspace-root" aria-label="Local project path"></p>
+      <p>Business folder <span id="businessRoot" class="workspace-root"></span></p>
+      <p>Project folder <span id="workspaceRoot" class="workspace-root" aria-label="Local project path"></span></p>
+      <button id="openProjectFolder" type="button">Open project folder in Explorer</button>
       <button id="up" type="button">Parent folder</button>
       <button id="export" type="button">Export completed task results</button>
       <button id="exportInput" type="button">Save project goal</button>

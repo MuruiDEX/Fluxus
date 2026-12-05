@@ -62,6 +62,7 @@ async function list() {
   if (!project.value) return;
   const result = await call("list");
   get("workspaceRoot").textContent = result.root;
+  get("businessRoot").textContent = result.businessRoot;
   get("path").textContent = relative.length ? relative.join(" / ") : "Files";
   get("up").disabled = relative.length === 0;
   get("folderActions").hidden = relative.length < 2;
@@ -116,6 +117,9 @@ async function runtimeStatus() {
     const permissions = await call("runtimePermissions");
     get("runtimeRead").checked = permissions.read;
     get("runtimeWrite").checked = permissions.write;
+    get("savedPermissions").textContent =
+      `Saved on this device · Read ${permissions.read ? "allowed" : "off"} · Confirmed writes ${permissions.write ? "allowed" : "off"}`;
+    get("revokeProjectAccess").disabled = !permissions.read && !permissions.write;
     form.hidden = false;
     const { history } = await call("runtimeHistory");
     renderHistory(history);
@@ -125,11 +129,12 @@ async function runtimeStatus() {
 }
 
 function renderHistory(history) {
+  get("recoveryHelp").hidden = !history.some(operation => operation.recovery === "manual");
   get("runtimeHistory").replaceChildren(...history.map(operation => {
     const event = document.createElement("li");
     event.textContent = `${operation.capability} · task ${operation.taskId} · attempt ${operation.generation} · ${operation.state}`;
-    if (operation.recovery === "verified") event.textContent += " � Local file verified. Server outcome remains unknown.";
-    if (operation.recovery === "manual") event.textContent += " � Review required before retrying.";
+    if (operation.recovery === "verified") event.textContent += " · Local file verified. Server outcome remains unknown.";
+    if (operation.recovery === "manual") event.textContent += " · Review required before retrying.";
     return event;
   }));
 }
@@ -159,11 +164,17 @@ for (const action of ["runtimeRegister", "runtimeRevoke"]) {
 }
 get("runtimePermissions").onsubmit = event => {
   event.preventDefault();
+  const revoke = event.submitter?.value === "revoke";
   void perform(async () => {
-    await call("runtimeGrant", { read: get("runtimeRead").checked, write: get("runtimeWrite").checked });
-    feedback.textContent = "Saved this device’s workspace permissions.";
+    const read = !revoke && get("runtimeRead").checked;
+    const write = !revoke && get("runtimeWrite").checked;
+    await call("runtimeGrant", { read, write });
+    if (!read && !write && connectedScope) stopRuntime();
+    await runtimeStatus();
+    feedback.textContent = revoke ? "Project access revoked." : "Saved this device’s workspace permissions.";
   });
 };
+get("openProjectFolder").onclick = () => perform(() => call("openProjectFolder"));
 function stopRuntime() {
   connectedScope = null;
   get("runtimeConnect").textContent = "Start project runtime";

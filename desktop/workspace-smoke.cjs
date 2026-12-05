@@ -125,7 +125,7 @@ async function smoke() {
     await panel.getByRole("button", { name: "Register this desktop" }).click();
     await expect(panel.locator("#runtimeStatus")).toContainText("Registered device");
     await expect(panel.getByLabel("Allow reading this project folder")).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Connect project folder" })).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Connect project folder" })).toHaveCount(0);
     const localProject = await panel.locator("#workspaceRoot").textContent();
     await panel.getByLabel("Allow proposing writes that require confirmation").check();
     await panel.getByRole("button", { name: "Save permissions" }).click();

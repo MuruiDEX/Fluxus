@@ -19,11 +19,15 @@ async function run() {
     await main.waitForLoadState("domcontentloaded");
     assert.equal(new URL(main.url()).origin, origin);
     assert.equal(await main.evaluate(() => typeof window.workspace), "undefined");
-    await app.evaluate(async ({ session, dialog }, config) => {
+    await app.evaluate(async ({ session, dialog, shell }, config) => {
       const target = session.fromPartition("persist:fluxus-desktop");
       for (const { name, value } of config.cookies) {
         await target.cookies.set({ url: config.origin, name, value, httpOnly: true, secure: true });
       }
+      shell.openPath = async folder => {
+        if (folder !== config.workspace) return "Unexpected folder";
+        return "";
+      };
       const expected = {
         "outputs/analysis.md": "# Analysis\nCohort B: 27 responses.\n",
         "outputs/strategy.md": "# Strategy\nUse cohort B as the baseline.\n",
@@ -44,16 +48,20 @@ async function run() {
     if (mode === "execute") {
       await panel.getByRole("button", { name: "Register this desktop" }).click();
       await expect(panel.locator("#runtimeStatus")).toContainText("Registered device");
-      const connect = panel.getByRole("button", { name: "Connect project folder" });
-      await expect(connect).toBeDisabled();
+      await expect(panel.getByRole("button", { name: "Connect project folder" })).toHaveCount(0);
       await expect(panel.getByText(/External folder connections are disabled/)).toBeVisible();
       await expect(panel.locator("#feedback")).toBeEmpty();
       await expect(panel.locator("#workspaceRoot")).toHaveText(workspace);
+      await expect(panel.locator("#businessRoot")).toHaveText(path.dirname(path.dirname(workspace)));
+      await panel.getByRole("button", { name: "Open project folder in Explorer" }).click();
+      await expect(panel.getByRole("combobox", { name: "Project", exact: true })).toBeEnabled();
+      await expect(panel.locator("#feedback")).toBeEmpty();
       await fs.writeFile(path.join(workspace, "inputs", "market-data.csv"), "cohort,responses\nB,27\n");
       await panel.getByLabel("Allow reading this project folder").check();
       await panel.getByLabel("Allow proposing writes that require confirmation").check();
       await panel.getByRole("button", { name: "Save permissions" }).click();
       await expect(panel.locator("#feedback")).toContainText("Saved");
+      await expect(panel.locator("#savedPermissions")).toContainText("Read allowed · Confirmed writes allowed");
       await panel.getByRole("button", { name: "Start project runtime" }).click();
       console.log("runtime ready");
       await expect(history.getByRole("listitem").filter({ hasText: "succeeded" })).toHaveCount(6, { timeout: 35000 });
@@ -76,6 +84,10 @@ async function run() {
       if (process.env.FLUXUS_RUNTIME_SCREENSHOT) {
         await panel.screenshot({ path: process.env.FLUXUS_RUNTIME_SCREENSHOT });
       }
+      await panel.getByRole("button", { name: "Revoke project access" }).click();
+      await expect(panel.locator("#feedback")).toHaveText("Project access revoked.");
+      await expect(panel.locator("#savedPermissions")).toContainText("Read off · Confirmed writes off");
+      assert.match(await fs.readFile(path.join(workspace, "reports", "review.md"), "utf8"), /Both artifacts agree/);
     }
   } finally {
     if (!interrupted) await app.close();
