@@ -131,7 +131,8 @@ async def _main(settings: Settings) -> None:
         raise ValueError("A PostgreSQL database is required for the project worker.")
     validate_recovery_bound(settings)
     configure_tariffs(settings.usage_tariffs_json)
-    create_provider(settings)  # Validate provider configuration before discovering work.
+    if not settings.managed_providers_enabled:
+        create_provider(settings)  # Validate deployment-wide provider before discovering work.
     database_url = settings.database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
     engine = create_engine_from_url(
         database_url, statement_timeout_ms=settings.db_statement_timeout_ms

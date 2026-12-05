@@ -8,7 +8,7 @@ import math
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Recovery cutoff policy (Stage 18 S2.2.3). 40 minutes is the smallest whole
@@ -141,6 +141,17 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False
     login_max_attempts: int = 5
     login_window_seconds: int = 300
+    account_email_transport: Literal["disabled", "outbox", "smtp"] = "disabled"
+    account_public_origin: str = "http://127.0.0.1:3000"
+    account_outbox_path: str = ""
+    account_email_sender: str = ""
+    account_smtp_host: str = ""
+    account_smtp_port: int = Field(465, ge=1, le=65535)
+    account_smtp_username: str = ""
+    account_smtp_password: SecretStr = SecretStr("")
+    managed_providers_enabled: bool = False
+    provider_encryption_key: SecretStr = SecretStr("")
+    custom_provider_endpoints: dict[str, str] | None = None
 
     # --- CORS allowlist (Stage 12: env-configurable for deployments). ---
     # Default is the local-first set (Next dev on both loopback spellings +

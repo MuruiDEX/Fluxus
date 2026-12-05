@@ -30,11 +30,13 @@ from app.api.v1.schemas import (
     ProjectWorkflowResponse,
 )
 from app.capabilities.registry import resolve_grants
+from app.capabilities.runtime import report_artifacts
 from app.core.auth import check_client_contract
 from app.core.identity import require_business
 from app.integrations.repositories import IntegrationActionRepository
 from app.llm.base import create_provider
-from app.llm.types import LlmConfigurationError, LlmError, ProviderAuthError
+from app.llm.connections import load_business_provider
+from app.llm.types import LlmConfigurationError, LlmError, ProviderAuthError, RateLimitedError
 from app.persistence.enums import IntegrationActionStatus, UsageCallKind
 from app.persistence.exceptions import AgentDisabledError, DanglingReferenceError, new_id
 from app.persistence.repositories.concrete import (
@@ -106,10 +108,20 @@ def _brief_response(brief, contract: str) -> BriefResponse:
     )
 
 
+async def _team_lead_provider(factory, settings, business_id):
+    if not settings.managed_providers_enabled:
+        return create_provider(settings)
+    async with factory() as session:
+        return await load_business_provider(session, settings, business_id)
+
+
 def _provider_error_to_http(exc: LlmError) -> HTTPException:
     # Never leak provider internals or secrets: fixed safe messages only.
     if isinstance(exc, LlmConfigurationError):
-        return HTTPException(status_code=500, detail="LLM provider is not configured.")
+        return HTTPException(status_code=503, detail={
+            "code": "provider_not_configured",
+            "message": "AI provider unavailable. Check Models & Providers or contact support.",
+        })
     if isinstance(exc, ProviderAuthError):
         return HTTPException(
             status_code=500,
@@ -118,7 +130,15 @@ def _provider_error_to_http(exc: LlmError) -> HTTPException:
                 "message": "LLM provider rejected our credentials.",
             },
         )
-    return HTTPException(status_code=500, detail="LLM request failed.")
+    if isinstance(exc, RateLimitedError):
+        return HTTPException(status_code=429, detail="Provider rate limit reached. Try later.")
+    if exc.details.get("status") == 404:
+        return HTTPException(
+            status_code=502, detail="Check the selected model ID and API endpoint."
+        )
+    if exc.details.get("status") == 402:
+        return HTTPException(status_code=502, detail="Check the provider account balance.")
+    return HTTPException(status_code=502, detail="The AI provider did not complete the request.")
 
 
 def _metering_error_to_http(exc: MeteringRefused) -> HTTPException:
@@ -147,7 +167,7 @@ async def create_brief(business_id: str, body: BriefCreate, request: Request):
         # Membership implies existence; never assume it.
         raise HTTPException(status_code=404, detail="Business not found in scope.")
     try:
-        provider = create_provider(settings)
+        provider = await _team_lead_provider(factory, settings, business_id)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
     brief_id = new_id()
@@ -260,7 +280,7 @@ async def submit_answers(business_id: str, brief_id: str, body: BriefAnswers, re
             },
         )
     try:
-        provider = create_provider(settings)
+        provider = await _team_lead_provider(factory, settings, business_id)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
     meter = TeamLeadMeter(
@@ -388,7 +408,7 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
                 },
             )
     try:
-        provider = create_provider(settings)
+        provider = await _team_lead_provider(factory, settings, business_id)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
     # Generation happens BEFORE the project exists, so this call is
@@ -603,6 +623,7 @@ async def finalize_brief(business_id: str, brief_id: str, request: Request):
         tasks = await _tasks.list_for_project(session, business_id, project_id, limit=None)
         approvals = await _approvals.list_for_project(session, business_id, project_id, limit=None)
         task_snapshot = _finalizing.task_snapshot(tasks)
+        artifacts = await report_artifacts(session, settings, business_id, project_id, tasks)
         external_actions = await _integration_actions.report_facts(session, business_id, project_id)
         facts = {
             "goal": goal,
@@ -630,6 +651,8 @@ async def finalize_brief(business_id: str, brief_id: str, request: Request):
             ) from exc
     else:
         result = await _generate_report(factory, settings, business_id, brief_id, project_id, facts)
+    if artifacts:
+        result["report"]["artifacts"] = artifacts
     try:
         async with factory() as session:
             async with session.begin():
@@ -693,7 +716,7 @@ async def _finalization_run_version(session, business_id: str, project_id: str) 
 
 async def _generate_report(factory, settings, business_id, brief_id, project_id, facts) -> dict:
     try:
-        provider = create_provider(settings)
+        provider = await _team_lead_provider(factory, settings, business_id)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
     # Project-scoped: the brief already has a project, so this call is

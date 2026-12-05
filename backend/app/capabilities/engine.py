@@ -29,6 +29,7 @@ from app.capabilities.protocol import (
     parse_tool_requests,
 )
 from app.capabilities.registry import get_spec, resolve_grants
+from app.capabilities.runtime import OPERATIONS, WorkspaceExecutionFailed, enqueue, receive
 from app.capabilities.types import (
     CapabilityCall,
     CapabilityContext,
@@ -155,12 +156,16 @@ class CapabilityExecutor:
             policy_error.request_id = call.request_id
             return policy_error
 
-        handler = HANDLERS[spec.id]
+        is_runtime = spec.id in OPERATIONS
+        if is_runtime and ctx.authorizer_id is None:
+            raise WorkspaceExecutionFailed("Start the project run to authorize Desktop work.")
+        handler = HANDLERS.get(spec.id) if is_runtime else HANDLERS[spec.id]
         # Per-execution settings travel on the context; `self.settings` is only
         # the engine default used by describe/parse.
         call_settings = ctx.settings or self.settings
         timeout_s = float(getattr(call_settings, "execution_capability_timeout_s", 10.0))
         result: CapabilityResult | None = None
+        runtime_id: str | None = None
         try:
             async with ctx.session.begin():
                 # The timeout covers the ownership proof and the handler's
@@ -187,7 +192,11 @@ class CapabilityExecutor:
                             raise CapabilityOwnershipLost
                         try:
                             async with ctx.session.begin_nested():
-                                result = await handler(ctx, call.arguments)
+                                if is_runtime:
+                                    runtime_id = await enqueue(ctx, spec.id, call.arguments)
+                                else:
+                                    assert handler is not None
+                                    result = await handler(ctx, call.arguments)
                         except CapabilityError as exc:
                             result = failed_result(
                                 spec.id,
@@ -217,18 +226,19 @@ class CapabilityExecutor:
                         "Capability timed out before its transaction committed.",
                         request_id=call.request_id,
                     )
-                result.request_id = call.request_id
-                await _activity.append(
-                    ctx.session,
-                    ctx.business_id,
-                    {
-                        "project_id": ctx.project_id,
-                        "agent_name": ctx.agent_name,
-                        "kind": "system",
-                        "text": capability_audit_text(call, result),
-                    },
-                )
-        except CapabilityOwnershipLost:
+                if result is not None:
+                    result.request_id = call.request_id
+                    await _activity.append(
+                        ctx.session,
+                        ctx.business_id,
+                        {
+                            "project_id": ctx.project_id,
+                            "agent_name": ctx.agent_name,
+                            "kind": "system",
+                            "text": capability_audit_text(call, result),
+                        },
+                    )
+        except (CapabilityOwnershipLost, WorkspaceExecutionFailed):
             raise
         except asyncio.CancelledError:
             raise
@@ -259,6 +269,11 @@ class CapabilityExecutor:
                 "Capability execution failed safely; no partial write was kept.",
                 request_id=call.request_id,
             )
+        if runtime_id is not None:
+            if spec.risk is CapabilityRisk.WRITE:
+                ctx.consume_write()
+            result = await receive(ctx, runtime_id, spec.id)
+            result.request_id = call.request_id
         if result is None:  # defensive: the transaction committed no result
             return failed_result(
                 spec.id,

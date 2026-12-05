@@ -10,7 +10,7 @@
  * concrete UI state.
  */
 import { expect, test } from "@playwright/test";
-import { ensureAuth, liveCard, sidebarGo } from "./live-helpers";
+import { ensureAuth, liveCard } from "./live-helpers";
 
 // One UI login per file (backend throttles repeated logins); the journey
 // reuses the saved session. Deleted by globalSetup before every run.
@@ -192,10 +192,16 @@ test.describe.serial("LIVE intake to Brain", () => {
     await expect(page.getByText("E2E intake learning")).toBeVisible();
     expect(finalizeRequests).toHaveLength(0);
 
-    await sidebarGo(page, "Business Brain", /\/brain$/);
+    await page.getByTestId("final-report").getByRole("link", { name: "View saved knowledge" }).click();
+    await expect(page).toHaveURL(/\/brain$/);
     await expect(page.getByText("E2E intake learning").first()).toBeVisible({ timeout: 30_000 });
     await page.reload();
-    await expect(page.getByText("E2E intake learning").first()).toBeVisible({ timeout: 30_000 });
+    await page.getByText("E2E intake learning", { exact: true }).click({ timeout: 30_000 });
+    const source = page.getByRole("link", { name: "E2E Intake Project", exact: true });
+    await expect(source).toHaveAttribute("href", plainProjectHref);
+    await source.click();
+    await expect(page.getByTestId("final-report")).toBeVisible({ timeout: 30_000 });
+    expect(finalizeRequests).toHaveLength(0);
   });
 });
 

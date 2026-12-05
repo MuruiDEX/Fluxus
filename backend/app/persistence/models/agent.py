@@ -30,6 +30,8 @@ class Agent(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     business_id: Mapped[str] = mapped_column(
         String(ID_LEN), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
     )
+    llm_connection_id: Mapped[str | None] = mapped_column(String(128))
+    llm_model_override: Mapped[str | None] = mapped_column(String(200))
     name: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(200))
     responsibilities: Mapped[list] = mapped_column(JSON, default=list)

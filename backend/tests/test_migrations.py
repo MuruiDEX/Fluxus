@@ -12,7 +12,7 @@ from sqlalchemy import inspect, text
 
 from alembic import command
 from app.persistence.engine import create_engine_from_url, session_factory
-from tests.factories import BIZ, make_task, make_world
+from tests.factories import BIZ, make_project, make_task
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -127,9 +127,32 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
     engine = create_engine_from_url(mig_db_url)
     try:
         async with session_factory(engine)() as session, session.begin():
-            await make_world(session)
+            # Seed against the historic schema before provider-selection columns exist.
+            await session.execute(text(
+                "INSERT INTO businesses (id, name, tagline, industry, location, owner_name, "
+                "health_score, health_breakdown, metrics, revenue_series, notes) "
+                "VALUES (:biz, 'Test Business', '', '', '', '', 0, '[]', '{}', '[]', '')"
+            ), {"biz": BIZ})
+            await session.execute(text(
+                "INSERT INTO agents (id, business_id, name, role, responsibilities, tools, "
+                "permissions, status, cost_per_month, performance, hired, avatar_hue) "
+                "VALUES ('ag_1', :biz, 'Agent', 'Tester', '[]', '[]', '{}', 'available', "
+                "0, '{}', true, 200)"
+            ), {"biz": BIZ})
+            await make_project(session)
+        command.upgrade(cfg, "0019_run_extra_slots")
+        async with engine.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO brain_entries (id, business_id, category, title, body, updated_label) "
+                "VALUES ('legacy_brain', :biz, 'knowledge', 'Legacy', 'Keep this', '')"
+            ), {"biz": BIZ})
         command.upgrade(cfg, "head")
         async with engine.connect() as conn:
+            legacy = (await conn.execute(text(
+                "SELECT body, source_type, source_project_id, source_brief_id FROM brain_entries "
+                "WHERE id = 'legacy_brain'"
+            ))).one()
+            assert tuple(legacy) == ("Keep this", None, None, None)
             assert await conn.scalar(text("SELECT count(*) FROM projects")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM project_runs")) == 0
             assert await conn.scalar(text("SELECT count(*) FROM execution_events")) == 0
@@ -143,11 +166,12 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
         assert {
             "ix_execution_events_timeline", "ix_execution_events_task", "ix_execution_events_kind",
         } <= event_indexes
-        command.downgrade(cfg, "0016_execution_events")
         async with session_factory(engine)() as session, session.begin():
             await make_task(session, "first")
             await make_task(session, "second")
             await make_task(session, "third")
+        command.downgrade(cfg, "0016_execution_events")
+        async with session_factory(engine)() as session, session.begin():
             await session.execute(text(
                 "INSERT INTO project_runs (id, business_id, project_id, authorizing_user_id, "
                 "state, version, active_task_id, active_task_generation) "

@@ -241,18 +241,23 @@ describe("live agent detail", () => {
 });
 
 describe("live brain", () => {
-  it("loads entries and passes the category filter through", async () => {
+  it("loads entries and passes search and filters through", async () => {
     const { calls } = mockLive([
       { test: () => true, status: 200, body: brainPage(["br_1", "br_2"]) },
     ]);
-    await useLiveBrain.getState().load({ businessId: "biz_test", category: "goals" });
+    await useLiveBrain.getState().load({
+      businessId: "biz_test", category: "goals", sourceType: "project_learning", q: "Launch plan",
+    });
     const s = useLiveBrain.getState();
     expect(s.status).toBe("ready");
     expect(s.entries.map((e) => e.id)).toEqual(["br_1", "br_2"]);
     expect(s.entries[0].category).toBe("goals");
     expect(s.entries[0].updatedLabel).toBe("2h ago");
     expect(s.total).toBe(2);
-    expect(calls[0].url).toContain("category=goals");
+    const params = new URL(calls[0].url).searchParams;
+    expect(params.get("category")).toBe("goals");
+    expect(params.get("source_type")).toBe("project_learning");
+    expect(params.get("q")).toBe("Launch plan");
   });
 
   it("omits the filter when unscoped", async () => {

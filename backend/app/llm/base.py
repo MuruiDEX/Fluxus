@@ -24,6 +24,8 @@ class LlmProvider(Protocol):
 def create_provider(settings: Settings) -> LlmProvider:
     name = settings.llm_provider.strip().lower()
     if name == "mock":
+        if settings.environment == "prod":
+            raise LlmConfigurationError("Production requires a configured real AI provider.")
         from app.llm.mock import MockProvider
 
         return MockProvider()

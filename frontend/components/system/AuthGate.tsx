@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "@/lib/store/auth";
+import { BusinessCreateForm } from "@/components/system/AccountActions";
 import { runtimeMode } from "@/lib/runtime-config";
 import { Card, DemoBadge, GhostButton, PrimaryButton } from "@/components/system/ui";
 
@@ -82,14 +83,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }
   if (!currentBusinessId) {
     return (
-      <div role="alert" className="flex flex-1 items-center justify-center p-8">
+      <div className="flex flex-1 items-center justify-center p-8">
         <Card className="w-full max-w-md p-5">
-          <h2 className="text-heading-sm font-bold text-fg">
-            No business access
-          </h2>
-          <p className="mt-1 text-body-sm text-fg-muted">
-            Your account has no business membership. Ask an operator for a grant, then retry.
-          </p>
+          <h2 className="text-heading-sm font-bold text-fg">Create your first business</h2>
+          <BusinessCreateForm />
           <GhostButton
             className="mt-4"
             disabled={refreshing}

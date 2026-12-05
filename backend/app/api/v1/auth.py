@@ -15,15 +15,20 @@
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
+from app.api.v1.account_access import router as account_access_router
+from app.api.v1.schemas import AccountNameInput, AccountProfileResponse, SessionRevocationResponse
 from app.core.auth import check_client_contract
-from app.core.identity import hash_session_id, require_session, require_user
+from app.core.auth_limits import limit_auth
+from app.core.identity import Identity, hash_session_id, require_session, require_user
 from app.core.passwords import hash_password, needs_rehash, verify_password
-from app.core.rate_limit import LoginThrottle
+from app.persistence.models.user import User
 from app.persistence.repositories.concrete import (
     AuthSessionRepository,
     MembershipRepository,
@@ -33,19 +38,11 @@ from app.persistence.repositories.concrete import (
 log = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(account_access_router)
 
 _users = UserRepository()
 _members = MembershipRepository()
 _sessions = AuthSessionRepository()
-
-
-def _throttle_for(request: Request) -> LoginThrottle:
-    throttle = getattr(request.app.state, "login_throttle", None)
-    if throttle is None:
-        settings = request.app.state.settings
-        throttle = LoginThrottle(settings.login_max_attempts, settings.login_window_seconds)
-        request.app.state.login_throttle = throttle
-    return throttle
 
 
 class LoginRequest(BaseModel):
@@ -100,15 +97,10 @@ async def login(body: LoginRequest, request: Request):
         raise HTTPException(status_code=500, detail="Persistence is not configured.")
     email = body.email.strip().lower()
     client = request.client.host if request.client else "unknown"
-    throttle = _throttle_for(request)
-
-    if not throttle.check(email):
-        log.warning("login throttled", extra={"context": {"email": email}})
-        raise HTTPException(status_code=429, detail="Too many login attempts.")
-    throttle.record(email)
+    await limit_auth(request, "login", email)
 
     async with factory() as session:
-        user = await _users.get_by_email(session, email)
+        user = await session.scalar(select(User).where(User.email == email).with_for_update())
         ok = _verify_for_login(user.password_hash if user is not None else None, body.password)
         if not ok:
             # Same timing shape and same response either way; nothing logged
@@ -201,5 +193,41 @@ async def me(request: Request):
     }
 
 
-# Re-exported for tests that assert the throttle bounds without waiting.
-__all__ = ["router", "LoginThrottle", "_throttle_for"]
+@router.patch(
+    "/auth/profile",
+    response_model=AccountProfileResponse,
+    dependencies=[Depends(check_client_contract)],
+)
+async def update_profile(
+    body: AccountNameInput,
+    request: Request,
+    identity: Annotated[Identity, Depends(require_session)],
+):
+    settings = request.app.state.settings
+    async with request.app.state.session_factory() as session, session.begin():
+        user = await _users.get(session, identity.user_id)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        user.display_name = body.displayName
+        return AccountProfileResponse(
+            id=user.id, email=user.email, displayName=user.display_name,
+            contract=settings.contract_version,
+        )
+
+
+@router.post(
+    "/auth/sessions/revoke-others",
+    response_model=SessionRevocationResponse,
+    dependencies=[Depends(check_client_contract)],
+)
+async def revoke_other_sessions(
+    request: Request, identity: Annotated[Identity, Depends(require_session)],
+):
+    settings = request.app.state.settings
+    current_id = hash_session_id(request.cookies[settings.session_cookie_name])
+    async with request.app.state.session_factory() as session, session.begin():
+        revoked = await _sessions.revoke_other_active(session, identity.user_id, current_id)
+    log.info("other account sessions revoked", extra={"context": {
+        "user_id": identity.user_id, "revoked": revoked,
+    }})
+    return SessionRevocationResponse(revoked=revoked, contract=settings.contract_version)

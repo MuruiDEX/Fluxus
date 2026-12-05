@@ -1,297 +1,189 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { Plus, Search, Upload, X } from "lucide-react";
-import { Card, GhostButton, LiveBadge, PageHeader, PrimaryButton } from "@/components/system/ui";
-import { Badge } from "@/components/system/badges";
-import { ChoiceChip, IconButton, Input, Textarea } from "@/components/system/controls";
-import { useModalSurface } from "@/lib/use-modal-surface";
-import { transition } from "@/lib/motion";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus } from "lucide-react";
 import { BrainCreateButton } from "@/components/system/BrainCreate";
-import { useSession } from "@/lib/store/auth";
-import { isLiveContext, useLiveBrain } from "@/lib/store/live";
-import { useBrain, useBusiness } from "@/lib/store/app";
+import { Badge } from "@/components/system/badges";
+import { GhostButton, LiveBadge, PageHeader } from "@/components/system/ui";
+import { areaClass, Field, FormError, inputClass, SaveFooter, WriteModal } from "@/components/system/WriteModal";
+import { apiDeleteBrain, apiPatchBrain, type BrainCreateInput, type BrainSource } from "@/lib/api";
 import type { BrainEntry } from "@/lib/domain/types";
-import type { BrainCategory } from "@/lib/api";
-import { cn } from "@/lib/cn";
+import { runtimeMode } from "@/lib/runtime-config";
+import { useSession } from "@/lib/store/auth";
+import { useBrain, useBusiness } from "@/lib/store/app";
+import { isLiveContext, useLiveBrain } from "@/lib/store/live";
 
-const cats = ["all", "company", "audience", "model", "brand", "goals", "decisions", "knowledge", "results"] as const;
+const categories = ["company", "audience", "model", "brand", "goals", "decisions", "knowledge", "results"] as const;
+const pageSize = 24;
+type KnowledgeInput = BrainCreateInput & Pick<BrainEntry, "category" | "body">;
 
-type Cat = (typeof cats)[number];
-
-function EntryGrid({ entries }: { entries: BrainEntry[] }) {
-  return (
-    <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-      {entries.map((e) => (
-        <Card key={e.id} className="p-4">
-          <div className="flex items-center justify-between gap-2">
-            <Badge tone="brand" size="xs">
-              {e.category}
-            </Badge>
-            <span className="text-label text-fg-subtle">{e.updatedLabel}</span>
-          </div>
-          <p className="mt-2 text-body font-bold">{e.title}</p>
-          <p className="mt-1 text-body-sm leading-5 text-fg-muted">{e.body}</p>
-        </Card>
-      ))}
-    </div>
-  );
-}
-
-let noteSeq = 0;
-const nextNoteId = () => {
-  noteSeq += 1;
-  return `brain_note_${noteSeq}`;
-};
+type Editor = { kind: "edit"; entry?: BrainEntry } | { kind: "delete"; entry: BrainEntry };
 
 export default function BrainPage() {
   const { status, currentBusinessId } = useSession();
-  if (isLiveContext(status, currentBusinessId)) {
-    return <LiveBrainView businessId={currentBusinessId} />;
+  const demoBusinessId = useBusiness((s) => s.currentBusinessId);
+  if (runtimeMode === "demo") return <Library key={demoBusinessId} businessId={demoBusinessId} demo />;
+  if (!isLiveContext(status, currentBusinessId)) {
+    return <p role="status">Select a business to open its Business Brain.</p>;
   }
-  return <DemoBrainView />;
+  return <Library key={currentBusinessId} businessId={currentBusinessId} />;
 }
 
-function DemoBrainView() {
-  const entries = useBrain((s) => s.entries);
-  const addEntry = useBrain((s) => s.addEntry);
-  const { currentBusinessId } = useBusiness();
-  const [cat, setCat] = useState<Cat>("all");
-  const [q, setQ] = useState("");
-  const [modal, setModal] = useState<"note" | "import" | null>(null);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [noteCat, setNoteCat] = useState<BrainEntry["category"]>("knowledge");
-  const fileRef = useRef<HTMLInputElement>(null);
-  const modalRef = useRef<HTMLDivElement | null>(null);
-  // The demo modal shares the same scroll lock, focus trap and Escape contract
-  // as the server-backed dialogs instead of being a second, weaker variant.
-  useModalSurface(modalRef, modal !== null, { onEscape: () => setModal(null) });
-  const visible = entries.filter(
-    (e) => (cat === "all" || e.category === cat) && (e.title + e.body).toLowerCase().includes(q.toLowerCase()),
-  );
-
-  const saveNote = () => {
-    if (!title.trim() || !body.trim()) return;
-    addEntry({ id: nextNoteId(), businessId: currentBusinessId, category: noteCat, title: title.trim(), body: body.trim(), updatedLabel: "just now" });
-    setTitle("");
-    setBody("");
-    setModal(null);
-  };
-
-  const importFile = (name: string) => {
-    addEntry({
-      id: nextNoteId(),
-      businessId: currentBusinessId,
-      category: "knowledge",
-      title: `Imported: ${name} (simulated)`,
-      body: `Source registered from “${name}”. Content parsing is simulated in this demo — no file leaves your browser.`,
-      updatedLabel: "just now",
-    });
-    setModal(null);
-  };
-
-  return (
-    <>
-      <PageHeader
-        title="Business Brain"
-        sub="Persistent company memory. No one has to explain the business twice."
-        actions={
-          <>
-            <GhostButton onClick={() => setModal("import")}><Upload className="h-4 w-4" /> Import</GhostButton>
-            <GhostButton onClick={() => setModal("note")}><Plus className="h-4 w-4" /> Add note</GhostButton>
-          </>
-        }
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex h-9 max-w-xs flex-1 items-center gap-2 rounded-[10px] border border-mist-200 bg-white px-3 dark:border-white/10 dark:bg-night-900">
-          <Search className="h-4 w-4 text-ink-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search memory…" className="w-full bg-transparent text-[13px] outline-none" />
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {cats.map((c) => (
-            <button
-              key={c}
-              onClick={() => setCat(c)}
-              className={cn(
-                "rounded-full px-2.5 py-1 text-[12.5px] font-medium capitalize",
-                cat === c ? "bg-brand-500 text-white" : "border border-mist-200 bg-white text-ink-500 dark:border-white/10 dark:bg-night-900",
-              )}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
-      <EntryGrid entries={visible} />
-
-      <AnimatePresence>
-        {modal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={transition.fast}
-            className="fixed inset-0 z-50 flex overflow-y-auto overscroll-contain bg-overlay px-4 py-6 sm:px-6"
-            onClick={() => setModal(null)}
-          >
-            <motion.div
-              ref={modalRef}
-              initial={{ y: 12, scale: 0.98, opacity: 0 }}
-              animate={{ y: 0, scale: 1, opacity: 1 }}
-              exit={{ y: 8, scale: 0.98, opacity: 0 }}
-              transition={transition.overlay}
-              onClick={(e) => e.stopPropagation()}
-              role="dialog"
-              aria-modal="true"
-              aria-label={modal === "note" ? "Add memory" : "Import knowledge"}
-              className="m-auto w-full max-w-md rounded-card border border-line bg-surface p-5 text-fg shadow-pop"
-            >
-              <div className="mb-3 flex items-center justify-between gap-3 border-b border-line pb-2.5">
-                <h3 className="text-heading-sm font-bold tracking-tight">
-                  {modal === "note" ? "Add memory" : "Import knowledge"}
-                </h3>
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  label="Close"
-                  onClick={() => setModal(null)}
-                  className="-mr-1"
-                >
-                  <X className="h-4 w-4" />
-                </IconButton>
-              </div>
-              {modal === "note" ? (
-                <div className="flex flex-col gap-2.5">
-                  <div role="group" aria-label="Category" className="flex flex-wrap gap-1.5">
-                    {(["company", "audience", "model", "brand", "goals", "decisions", "knowledge", "results"] as const).map((c) => (
-                      <ChoiceChip key={c} pressed={noteCat === c} onClick={() => setNoteCat(c)}>
-                        {c}
-                      </ChoiceChip>
-                    ))}
-                  </div>
-                  <Input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Title"
-                    aria-label="Memory title"
-                  />
-                  <Textarea
-                    value={body}
-                    onChange={(e) => setBody(e.target.value)}
-                    placeholder="What should the team remember?"
-                    aria-label="Memory content"
-                    rows={4}
-                  />
-                  <PrimaryButton
-                    onClick={saveNote}
-                    disabled={!title.trim() || !body.trim()}
-                    className="justify-center"
-                  >
-                    Save to Business Brain
-                  </PrimaryButton>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2.5">
-                  <p className="text-[13px] leading-5 text-ink-500">
-                    Attach PDFs, docs, sheets or catalogs. Parsing is <b>simulated</b> in this demo —
-                    the file never leaves your browser; only its name is registered.
-                  </p>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    multiple
-                    accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
-                    onChange={(e) => {
-                      const files = e.target.files ? Array.from(e.target.files).map((f) => f.name) : [];
-                      if (files.length > 0) importFile(files.join(", "));
-                    }}
-                    className="text-[13px] file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-[12.5px] file:font-semibold file:text-brand-600 dark:file:bg-brand-500/15 dark:file:text-sky-300"
-                  />
-                  <GhostButton onClick={() => fileRef.current?.click()}>Choose files</GhostButton>
-                </div>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </>
-  );
-}
-
-function LiveBrainView({ businessId }: { businessId: string }) {
-  const { status, entries, total, error, load, reset } = useLiveBrain();
-  const [cat, setCat] = useState<Cat>("all");
-  const [q, setQ] = useState("");
-
-  const category: BrainCategory | undefined = cat === "all" ? undefined : cat;
+function Library({ businessId, demo = false }: { businessId: string; demo?: boolean }) {
+  const live = useLiveBrain();
+  const samples = useBrain((s) => s.entries);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<BrainEntry["category"] | "">("");
+  const [source, setSource] = useState<BrainSource | "">("");
+  const [offset, setOffset] = useState(0);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const { load, reset } = live;
+  const scope = useMemo(() => ({
+    businessId, category: category || undefined, sourceType: source || undefined,
+    q: query.trim() || undefined, limit: pageSize, offset,
+  }), [businessId, category, source, query, offset]);
 
   useEffect(() => {
-    void load({ businessId, category });
-    return () => reset();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessId, cat]);
+    if (demo) return;
+    const timer = window.setTimeout(() => void load(scope), 180);
+    return () => { window.clearTimeout(timer); reset(); };
+  }, [demo, load, reset, scope]);
 
-  const visible = entries.filter((e) =>
-    (e.title + e.body).toLowerCase().includes(q.toLowerCase()),
-  );
+  const entries = demo ? samples.filter((entry) =>
+    entry.businessId === businessId && (!category || entry.category === category)
+    && (!source || entry.sourceType === source)
+    && [entry.title, entry.body].some((text) => text.toLowerCase().includes(query.trim().toLowerCase()))
+  ) : live.scope === scope ? live.entries : [];
+  const loading = !demo && (live.scope !== scope || live.status === "loading");
+  const error = !demo && live.scope === scope ? live.error : null;
+
+  async function save(input?: KnowledgeInput) {
+    if (!editor) return;
+    const entry = editor.entry;
+    if (demo) {
+      useBrain.setState(({ entries }) => {
+        if (!input) return { entries: entries.filter((item) => item.id !== entry?.id) };
+        const updated = {
+          ...entry, ...input, businessId, id: entry?.id ?? crypto.randomUUID(),
+          sourceType: entry ? entry.sourceType : "manual" as const, updatedLabel: "Just now",
+        };
+        return { entries: entry ? entries.map((item) => item.id === entry.id ? updated : item) : [updated, ...entries] };
+      });
+    } else if (entry) {
+      if (input) await apiPatchBrain(businessId, entry.id, input);
+      else await apiDeleteBrain(businessId, entry.id);
+      const latest = useLiveBrain.getState().scope;
+      if (latest?.businessId === businessId) {
+        if (!input && latest.offset && useLiveBrain.getState().entries.length === 1) {
+          setOffset(Math.max(0, latest.offset - pageSize));
+        } else {
+          void load(latest);
+        }
+      }
+    }
+    setEditor(null);
+  }
 
   return (
     <>
-      <PageHeader
-        title="Business Brain"
-        sub="Server memory for your business. New notes are saved to the backend."
-        badge={<LiveBadge />}
-        actions={<BrainCreateButton businessId={businessId} />}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex h-9 max-w-xs flex-1 items-center gap-2 rounded-[10px] border border-mist-200 bg-white px-3 dark:border-white/10 dark:bg-night-900">
-          <Search className="h-4 w-4 text-ink-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search loaded memory…" className="w-full bg-transparent text-[13px] outline-none" />
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {cats.map((c) => (
-            <button
-              key={c}
-              onClick={() => setCat(c)}
-              aria-pressed={cat === c}
-              className={cn(
-                "rounded-full px-2.5 py-1 text-[12.5px] font-medium capitalize",
-                cat === c ? "bg-brand-500 text-white" : "border border-mist-200 bg-white text-ink-500 dark:border-white/10 dark:bg-night-900",
-              )}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
+      <PageHeader title="Business Brain"
+        sub={demo ? "Explore synthetic knowledge. Changes last for this demo session." : "Company knowledge and learnings from completed projects."}
+        badge={demo ? <Badge tone="neutral">Demo</Badge> : <LiveBadge />}
+        actions={demo ? <GhostButton onClick={() => setEditor({ kind: "edit" })}><Plus size={16} /> Add knowledge</GhostButton>
+          : <BrainCreateButton businessId={businessId} />} />
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <input className={inputClass} aria-label="Search knowledge" placeholder="Search knowledge…"
+          maxLength={200} value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />
+        <select className={inputClass} aria-label="Category" value={category}
+          onChange={(event) => { setCategory(event.target.value as typeof category); setOffset(0); }}>
+          <option value="">All categories</option>
+          {categories.map((value) => <option key={value} value={value}>{value}</option>)}
+        </select>
+        <select className={inputClass} aria-label="Source" value={source}
+          onChange={(event) => { setSource(event.target.value as typeof source); setOffset(0); }}>
+          <option value="">All sources</option>
+          <option value="manual">Manual</option>
+          <option value="project_learning">Project learning</option>
+        </select>
       </div>
-      {status === "loading" || status === "idle" ? (
-        <Card className="p-8 text-center text-[13px] text-ink-400">Loading memory…</Card>
-      ) : status === "error" ? (
-        <Card className="p-8 text-center">
-          <p className="text-[14px] font-semibold">Couldn&apos;t load memory</p>
-          <p className="mx-auto mt-1 max-w-md text-[13px] text-ink-500">{error}</p>
-          <div className="mt-3 flex justify-center">
-            <PrimaryButton className="justify-center" onClick={() => void load({ businessId, category })}>
-              Retry
-            </PrimaryButton>
-          </div>
-        </Card>
-      ) : visible.length === 0 ? (
-        <Card className="p-8 text-center text-[13px] text-ink-400">
-          {entries.length === 0
-            ? "No memory stored for this business yet."
-            : "No entries match this search in the loaded page."}
-        </Card>
-      ) : (
-        <>
-          <EntryGrid entries={visible} />
-          <p className="text-[11.5px] text-ink-400">
-            Showing {visible.length} of {total} stored entries{q ? " matching this search" : ""}.
-          </p>
-        </>
+      <section aria-label="Knowledge entries" className="rounded-card border border-line bg-surface">
+        {loading ? <p role="status" className="p-5 text-fg-muted">Loading knowledge…</p>
+          : error ? <div role="alert" className="p-5"><p>{error}</p><GhostButton onClick={() => void load(scope)}>Retry</GhostButton></div>
+          : entries.length === 0 ? <p className="p-5 text-fg-muted">{query || category || source ? "No knowledge matches these filters." : "No knowledge saved yet."}</p>
+          : entries.map((entry) => (
+            <details key={entry.id} className="border-b border-line last:border-b-0">
+              <summary className="cursor-pointer px-4 py-3 focus-visible:outline-brand sm:px-5">
+                <span className="break-words font-semibold">{entry.title}</span>
+                <span className="mt-1 flex flex-wrap items-center gap-2 text-caption text-fg-muted">
+                  <Badge tone="brand" size="xs">{entry.category}</Badge>
+                  {entry.sourceType === "manual" ? "Manual" : entry.sourceType === "project_learning" ? "Project learning" : demo ? "Sample" : "Source unrecorded"}
+                </span>
+              </summary>
+              <div className="space-y-3 px-4 pb-4 sm:px-5">
+                {entry.sourceProjectId && entry.sourceProjectTitle && (
+                  <Link className="break-words text-caption text-brand underline"
+                    href={`/projects/${encodeURIComponent(entry.sourceProjectId)}`}>{entry.sourceProjectTitle}</Link>
+                )}
+                <p className="whitespace-pre-wrap break-words text-body-sm text-fg-muted">{entry.body}</p>
+                <div className="flex flex-wrap gap-2">
+                  <GhostButton onClick={() => setEditor({ kind: "edit", entry })}>Edit</GhostButton>
+                  <GhostButton onClick={() => setEditor({ kind: "delete", entry })}>Delete</GhostButton>
+                </div>
+              </div>
+            </details>
+          ))}
+      </section>
+      {!demo && !loading && !error && (offset > 0 || offset + pageSize < live.total) && (
+        <nav aria-label="Knowledge pages" className="flex flex-wrap gap-2">
+          <GhostButton disabled={!offset} onClick={() => setOffset(offset - pageSize)}>Previous</GhostButton>
+          <GhostButton disabled={offset + pageSize >= live.total} onClick={() => setOffset(offset + pageSize)}>Next</GhostButton>
+        </nav>
       )}
+      {editor && <KnowledgeEditor editor={editor} close={() => setEditor(null)} save={save} />}
     </>
   );
+}
+
+function KnowledgeEditor({ editor, close, save }: {
+  editor: Editor; close: () => void; save: (input?: KnowledgeInput) => Promise<void>;
+}) {
+  const [title, setTitle] = useState(editor.entry?.title ?? "");
+  const [body, setBody] = useState(editor.entry?.body ?? "");
+  const [category, setCategory] = useState<BrainEntry["category"]>(editor.entry?.category ?? "knowledge");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const deleting = editor.kind === "delete";
+
+  async function submit() {
+    if (pending.current) return;
+    if (!deleting && !title.trim()) { setError("Enter a title."); return; }
+    pending.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      await save(deleting ? undefined : { title: title.trim(), body, category });
+    } catch {
+      setError(deleting ? "Could not delete the entry. Try again." : "Could not save the entry. Try again.");
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
+
+  const phase = saving ? "saving" : "idle";
+  return <WriteModal title={deleting ? "Delete knowledge" : editor.entry ? "Edit knowledge" : "Add knowledge"}
+    dirty={!deleting && (title !== (editor.entry?.title ?? "") || body !== (editor.entry?.body ?? "") || category !== (editor.entry?.category ?? "knowledge"))}
+    phase={phase} onClose={close} onSubmit={submit}
+    footer={<SaveFooter phase={phase} saveLabel={deleting ? "Delete entry" : "Save knowledge"} onSave={submit} onClose={close} />}>
+    {deleting ? <p className="break-words">Delete “{editor.entry?.title}” from Business Brain?</p> : <>
+      <Field label="Category"><select className={inputClass} value={category} onChange={(e) => setCategory(e.target.value as typeof category)}>
+        {categories.map((value) => <option key={value}>{value}</option>)}
+      </select></Field>
+      <Field label="Title"><input className={inputClass} value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} /></Field>
+      <Field label="Memory"><textarea className={areaClass} value={body} rows={6} onChange={(e) => setBody(e.target.value)} /></Field>
+    </>}
+    <FormError message={error} />
+  </WriteModal>;
 }

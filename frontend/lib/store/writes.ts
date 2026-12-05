@@ -292,7 +292,7 @@ async function createBrainWork(
   // truth (never fabricated), and the total updates with it.
   const brain = useLiveBrain.getState();
   try {
-    await brain.load({ businessId, category: brain.category ?? undefined });
+    if (brain.scope?.businessId === businessId) await brain.load(brain.scope);
   } catch {
     // Best effort: the entry exists server-side (201); the message below
     // says so and the next load will show it.

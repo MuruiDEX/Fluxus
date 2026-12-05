@@ -23,6 +23,12 @@ from app.persistence.engine import create_engine_from_url, session_factory
 from tests._pg_test_urls import database_url, select_pg_base_url
 
 TABLES = (
+    "runtime_operations",
+    "runtime_bindings",
+    "runtime_devices",
+    "provider_connections",
+    "account_challenges",
+    "auth_rate_buckets",
     "execution_events",
     "project_runs",
     "integration_actions",

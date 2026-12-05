@@ -177,6 +177,9 @@ export function toDomainBrainEntry(e: ApiBrainEntry): BrainEntry {
     title: e.title,
     body: e.body,
     updatedLabel: e.updatedLabel,
+    sourceType: e.sourceType,
+    sourceProjectId: e.sourceProjectId,
+    sourceProjectTitle: e.sourceProjectTitle,
   };
 }
 

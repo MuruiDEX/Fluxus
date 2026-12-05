@@ -109,14 +109,9 @@ export const notificationCapabilities: MissingCapability[] = [
 /** Session and credential management the API cannot perform. */
 export const securityCapabilities: MissingCapability[] = [
   {
-    label: "Other sessions",
-    detail:
-      "The API can only revoke the session that made the request; it cannot list or revoke other devices.",
-  },
-  {
     label: "Change password",
     detail:
-      "No verified change-password or reset flow is exposed, so this action stays out of the UI.",
+      "Use password recovery on the sign-in page to request a reset by email.",
   },
   {
     label: "Two-factor authentication",

@@ -12,6 +12,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  Plug,
   ShieldCheck,
   Sun,
   User,
@@ -31,18 +32,9 @@ import { runtimeMode } from "@/lib/runtime-config";
 import { Avatar, Badge } from "@/components/system/badges";
 import { Button, ChoiceChip } from "@/components/system/controls";
 import { Card, DemoBadge, LiveBadge, PageHeader } from "@/components/system/ui";
+import { AccountNameForm, BusinessCreateForm, OtherSessionsAction } from "@/components/system/AccountActions";
+import { ModelProviders } from "@/components/system/ModelProviders";
 import { WriteModal } from "@/components/system/WriteModal";
-
-/**
- * Account & profile.
- *
- * Every value here comes from the real session payload (`GET /auth/me`): user
- * id, email, display name and business memberships. The backend has no profile
- * update, session-management, password, locale or notification endpoints, so
- * those surfaces state the limitation instead of rendering controls that would
- * silently discard a change. Appearance is the one preference that is genuinely
- * writable — `next-themes` stores it in this browser, which the panel says.
- */
 
 const subscribeToNothing = () => () => {};
 
@@ -71,6 +63,7 @@ const sections: AccountSection[] = [
   { id: "account", label: "Account", icon: Fingerprint },
   { id: "preferences", label: "Preferences", icon: Globe },
   { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "models", label: "Models & Providers", icon: Plug },
   { id: "security", label: "Sessions & security", icon: ShieldCheck },
   { id: "notifications", label: "Notifications", icon: Bell },
 ];
@@ -415,13 +408,8 @@ export default function AccountPage() {
             title="Profile"
             description="How you appear across the workspace."
             icon={User}
-            badge={
-              <Badge tone="neutral" size="xs">
-                Read-only
-              </Badge>
-            }
           >
-            <DetailRow label="Display name" value={account.displayName} />
+            <AccountNameForm key={account.id} currentName={account.displayName} />
             <DetailRow
               label="Email address"
               value={account.email}
@@ -432,11 +420,6 @@ export default function AccountPage() {
               value={`Initials from “${account.displayName}”`}
               hint="Generated in the interface; no image is stored on your account."
             />
-            <Note>
-              Profile editing is not available in this deployment. Account details are read from the
-              server on each session check, and there is no update endpoint to write a new name,
-              email or avatar to — nothing here pretends an edit was saved.
-            </Note>
           </Section>
 
           <Section
@@ -444,11 +427,6 @@ export default function AccountPage() {
             title="Account"
             description="Workspace access and account-level actions for this session."
             icon={Fingerprint}
-            badge={
-              <Badge tone="neutral" size="xs">
-                Read-only
-              </Badge>
-            }
           >
             <DetailRow
               label="Account ID"
@@ -457,6 +435,7 @@ export default function AccountPage() {
             />
             <DetailRow label="Workspaces" value={workspaceSummary(businesses.length)} />
             <DetailRow label="Current workspace" value={currentWorkspace} />
+            <BusinessCreateForm />
             <ActionRow
               title="Sign out"
               detail="Revokes this session on the server and clears the session cookie in this browser."
@@ -498,6 +477,15 @@ export default function AccountPage() {
           <AppearancePanel />
 
           <Section
+            id="models"
+            title="Models & Providers"
+            description="Hosted provider connections for this business."
+            icon={Plug}
+          >
+            {currentBusinessId && <ModelProviders key={currentBusinessId} businessId={currentBusinessId} />}
+          </Section>
+
+          <Section
             id="security"
             title="Sessions & security"
             description="The session protecting this browser right now."
@@ -526,6 +514,7 @@ export default function AccountPage() {
                 Sign out
               </Button>
             </ActionRow>
+            <OtherSessionsAction />
             {securityCapabilities.map((capability) => (
               <UnavailableRow key={capability.label} {...capability} />
             ))}

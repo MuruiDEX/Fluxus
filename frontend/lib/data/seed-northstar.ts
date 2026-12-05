@@ -331,7 +331,8 @@ export const brain: BrainEntry[] = [
   { id: "b_brand", businessId: BUSINESS_ID, category: "brand", title: "Brand direction", body: "Nordic minimal, electric blue + cyan. Tone: direct, energetic, expert.", updatedLabel: "45m ago" },
   { id: "b_goal", businessId: BUSINESS_ID, category: "goals", title: "Goals & KPIs", body: "+20% monthly revenue · 300 members Y1 · 5% trial→member conversion.", updatedLabel: "2h ago" },
   { id: "b_dec", businessId: BUSINESS_ID, category: "decisions", title: "Decision log", body: "Chose premium small-group over budget gym (margin + differentiation).", updatedLabel: "5h ago" },
-  { id: "b_res", businessId: BUSINESS_ID, category: "results", title: "Competitor findings", body: "12 rivals mapped. Weak TikTok presence in 3 competitors. Opportunity: short-form video.", updatedLabel: "4h ago" },
+  { id: "b_res", businessId: BUSINESS_ID, category: "results",
+    sourceType: "project_learning", sourceProjectId: PROJECT_ID, sourceProjectTitle: project.title, title: "Competitor findings", body: "12 rivals mapped. Weak TikTok presence in 3 competitors. Opportunity: short-form video.", updatedLabel: "4h ago" },
   { id: "b_know", businessId: BUSINESS_ID, category: "knowledge", title: "Pricing benchmarks", body: "PT 120–180 PLN/session · memberships 149–249 PLN/mo in Kraków.", updatedLabel: "4h ago" },
 ];
 

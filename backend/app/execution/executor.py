@@ -42,6 +42,7 @@ from app.capabilities import (
     resolve_grants,
 )
 from app.capabilities.protocol import build_capability_block
+from app.capabilities.runtime import OPERATIONS, WorkspaceExecutionFailed
 from app.capabilities.types import text_limit
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
@@ -58,6 +59,7 @@ from app.execution.prompts import (
 from app.integrations import bootstrap as _integration_bootstrap  # noqa: F401
 from app.integrations.repositories import IntegrationActionRepository
 from app.llm.base import LlmProvider
+from app.llm.connections import load_business_provider
 from app.llm.types import (
     BadResponseError,
     LlmConfigurationError,
@@ -657,7 +659,7 @@ async def _compensate_claim(
 
 
 async def execute_task(
-    session: AsyncSession, provider: LlmProvider, request: ExecutionRequest
+    session: AsyncSession, provider: LlmProvider | None, request: ExecutionRequest
 ) -> ExecutionResult:
     if session.in_transaction():
         # The executor owns its transaction boundaries (claim must commit
@@ -687,13 +689,11 @@ async def execute_task(
 
 
 async def _execute_inner(
-    session: AsyncSession, provider: LlmProvider, request: ExecutionRequest,
+    session: AsyncSession, provider: LlmProvider | None, request: ExecutionRequest,
     journal: ExecutionJournal,
 ) -> ExecutionResult:
     business_id, project_id, task_id = request.business_id, request.project_id, request.task_id
     settings = request.settings or get_settings()
-    provider_name = getattr(provider, "name", "unknown")
-    model_name = getattr(provider, "_default_model", "mock")
     heartbeat_factory = request.session_factory or _heartbeat_factory(session)
     if heartbeat_factory is None:
         # The claim grants a lease; without a separate session factory the
@@ -814,6 +814,20 @@ async def _execute_inner(
             "budget_exceeded",
             f"Project AI budget exhausted ({project.ai_spent}/{ai_budget}).",
         )
+    if settings.managed_providers_enabled:
+        if settings.llm_max_tokens is None:
+            return await _refuse("provider_not_configured", "Set a bounded task output limit.")
+        try:
+            provider = await load_business_provider(
+                session, settings, business_id, connection_id=agent.llm_connection_id,
+                model_override=agent.llm_model_override,
+            )
+        except LlmConfigurationError as exc:
+            return await _refuse("provider_not_configured", str(exc))
+    assert provider is not None
+    provider_name = getattr(provider, "name", "unknown")
+    model_name = getattr(provider, "_default_model", "mock")
+
     # Capabilities come from the agent's OWN existing profile columns. No
     # default grants: an empty profile keeps the exact legacy one-call path,
     # including its budget bound.
@@ -1130,6 +1144,8 @@ async def _execute_inner(
                     # Last permitted turn: its requests are never executed.
                     # Finish with the answer it produced and record the limit.
                     capability_limit_reached = bool(calls or request_errors)
+                    if any(call.capability in OPERATIONS for call in calls):
+                        raise WorkspaceExecutionFailed("No turns remain for Desktop operations.")
                     break
                 if not calls and not request_errors:
                     break
@@ -1173,6 +1189,8 @@ async def _execute_inner(
                             related_task_id=result.observed_source_task_id,
                         )
                     results.append(result)
+                    if call.capability in OPERATIONS and not result.ok:
+                        raise WorkspaceExecutionFailed("Desktop did not confirm the operation.")
                     capability_trace.append(
                         {
                             "capability": call.capability,

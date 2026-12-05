@@ -40,7 +40,7 @@ export function BusinessSwitcher() {
         title="Your account has no business memberships"
         className="hidden max-w-[220px] truncate px-2 text-caption text-fg-subtle sm:block"
       >
-        No business access — ask an operator for a grant.
+        No business selected
       </span>
     );
   }

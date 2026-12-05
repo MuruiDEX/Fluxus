@@ -16,11 +16,11 @@ from sqlalchemy.ext.asyncio import (
 def create_engine_from_url(
     url: str, *, echo: bool = False, statement_timeout_ms: int | None = None
 ) -> AsyncEngine:
-    kwargs: dict = {"echo": echo, "pool_pre_ping": True}
+    kwargs: dict = {"echo": echo, "pool_pre_ping": True, "hide_parameters": True}
     if url.startswith("sqlite"):
         # File/queue pooling is wrong for SQLite; aiosqlite is single-file.
         kwargs.pop("pool_pre_ping", None)
-        engine = create_async_engine(url, echo=echo)
+        engine = create_async_engine(url, **kwargs)
     else:
         if statement_timeout_ms is not None:
             # Bounds every statement server-side: persist/compensate phases

@@ -55,6 +55,7 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         code, message = _STATUS_CODES.get(exc.status_code, "http_error"), str(detail)
     return JSONResponse(
         status_code=exc.status_code,
+        headers=exc.headers,
         content=error_body(code, message, _trace_id(request)),
     )
 
@@ -71,15 +72,24 @@ async def validation_exception_handler(
             # Installed pydantic has no `include_url` kwarg; plain errors()
             # carries no URLs there. Stage 7.0 query validation exercises
             # this path for the first time (pinned by test_reads.py).
-            details=_json_safe(exc.errors()),
+            details=_json_safe([
+                {key: value for key, value in error.items() if key not in {"input", "ctx"}}
+                if request.url.path.startswith("/api/v1/auth/")
+                or "/providers" in request.url.path
+                or "/runtime/devices" in request.url.path
+                else error
+                for error in exc.errors()
+            ]),
         ),
     )
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     trace_id = _trace_id(request)
-    # Full traceback goes to server logs only — never to the client.
-    log.error("unhandled error trace_id=%s\n%s", trace_id, "".join(traceback.format_exception(exc)))
+    # Exception messages may contain driver parameters or provider response bodies.
+    frames = traceback.extract_tb(exc.__traceback__)
+    locations = "\n".join(f"{frame.filename}:{frame.lineno} in {frame.name}" for frame in frames)
+    log.error("unhandled %s trace_id=%s\n%s", type(exc).__name__, trace_id, locations)
     return JSONResponse(
         status_code=500,
         content=error_body("internal", "Unexpected server error.", trace_id),

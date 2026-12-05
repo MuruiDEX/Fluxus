@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fluxus · Project workspace</title>
+  <link rel="stylesheet" href="workspace.css">
+  <script defer src="workspace-ui.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Project workspace</h1>
+    <p id="feedback" role="status" aria-live="polite">Checking the LIVE session…</p>
+    <section class="controls" aria-label="Workspace scope">
+      <label>Business <select id="business"></select></label>
+      <label>Project <select id="project"></select></label>
+      <button id="businessFolder" type="button" disabled>Choose business folder</button>
+      <button id="projectFolder" type="button" disabled>Connect project folder</button>
+      <button id="refresh" type="button">Refresh session</button>
+    </section>
+    <p>Fluxus uses a managed folder in your Windows profile. External folder connections are disabled.</p>
+    <section class="workspace" aria-label="Local Runtime">
+      <h2>Local Runtime</h2>
+      <p id="runtimeStatus">Choose a business to manage this desktop.</p>
+      <button id="runtimeRegister" type="button" disabled>Register this desktop</button>
+      <button id="runtimeRevoke" type="button" disabled>Revoke this desktop</button>
+      <button id="runtimeConnect" type="button" disabled>Start project runtime</button>
+      <p id="runtimeDelivery" role="status"></p>
+      <ul id="runtimeHistory" aria-label="Recent workspace operations"></ul>
+      <form id="runtimePermissions" hidden>
+        <label><input id="runtimeRead" type="checkbox"> Allow reading this project folder</label>
+        <label><input id="runtimeWrite" type="checkbox"> Allow proposing writes that require confirmation</label>
+        <button type="submit">Save permissions</button>
+      </form>
+    </section>
+    <section id="fileWorkspace" class="workspace" hidden>
+      <div class="header">
+        <h2 id="path">Files</h2>
+        <p id="usage"></p>
+      </div>
+      <p id="workspaceRoot" class="workspace-root" aria-label="Local project path"></p>
+      <button id="up" type="button">Parent folder</button>
+      <button id="export" type="button">Export completed task results</button>
+      <button id="exportInput" type="button">Save project goal</button>
+      <button id="exportReport" type="button">Export final report</button>
+      <section id="folderActions" aria-label="Current folder" hidden>
+        <form id="folderRename">
+          <label>New folder name <input id="folderName" required maxlength="140"></label>
+          <button type="submit">Rename folder</button>
+        </form>
+        <button id="folderTrash" type="button">Move empty folder to Recycle Bin…</button>
+      </section>
+      <form id="create">
+        <label>New name <input id="name" required maxlength="140"></label>
+        <button type="submit" value="file">Create file</button>
+        <button type="submit" value="folder">Create folder</button>
+      </form>
+      <ul id="files" aria-label="Workspace entries"></ul>
+      <section id="preview" aria-label="File preview" hidden>
+        <h2 id="previewTitle">Preview</h2>
+        <pre id="previewText"></pre>
+        <button id="edit" type="button" disabled>Edit text…</button>
+        <form id="editForm" hidden>
+          <label>Proposed text <textarea id="proposed" rows="6" maxlength="131072"></textarea></label>
+          <button type="submit">Apply edit</button>
+        </form>
+        <form id="rename">
+          <label>New file name <input id="renameName" required maxlength="140"></label>
+          <button type="submit">Rename file</button>
+        </form>
+        <button id="trash" type="button">Move to Recycle Bin…</button>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

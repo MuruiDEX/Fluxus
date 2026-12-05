@@ -264,6 +264,9 @@ class AgentCapabilitiesResponse(Contracted):
     enabled: bool
     max_llm_calls: int = Field(default=1, alias="maxLlmCalls")
     capabilities: list[AgentCapabilityResponse] = Field(default_factory=list)
+    workspace_options: list[AgentCapabilityResponse] = Field(
+        default_factory=list, alias="workspaceOptions"
+    )
 
 
 class IntegrationCapabilityResponse(BaseModel):
@@ -647,6 +650,28 @@ class BrainPatch(BaseModel):
 class BrainDeleteResponse(Contracted):
     id: str
     deleted: bool = True
+
+
+class AccountNameInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    displayName: str = Field(min_length=1, max_length=200)
+
+
+class AccountProfileResponse(Contracted):
+    id: str
+    email: str
+    displayName: str
+
+
+class SessionRevocationResponse(Contracted):
+    revoked: int
+
+
+class BusinessCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=200)
 
 
 class BusinessPatch(BaseModel):

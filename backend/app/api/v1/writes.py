@@ -28,12 +28,18 @@ pattern. Cross-entity references resolve in-scope or 422 dangling_reference.
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.v1.executions import _factory, _settings, _task_responses
-from app.api.v1.reads import _brain_response, _brain_responses, _business_response, _project_response
+from app.api.v1.reads import (
+    _brain_response,
+    _brain_responses,
+    _business_response,
+    _project_response,
+)
 from app.api.v1.schemas import (
     BrainCreate,
     BrainDeleteResponse,
     BrainPatch,
     BrainResponse,
+    BusinessCreate,
     BusinessPatch,
     BusinessResponse,
     ProjectPatch,
@@ -42,7 +48,7 @@ from app.api.v1.schemas import (
     TaskResponse,
 )
 from app.core.auth import check_client_contract
-from app.core.identity import Identity, require_business, require_business_owner
+from app.core.identity import Identity, require_business, require_business_owner, require_session
 from app.persistence.enums import BrainCategory, BrainSourceType, ProjectStatus
 from app.persistence.exceptions import AgentDisabledError, DanglingReferenceError, new_id
 from app.persistence.repositories.base import (
@@ -55,6 +61,7 @@ from app.persistence.repositories.concrete import (
     AgentRepository,
     BrainRepository,
     BusinessRepository,
+    MembershipRepository,
     ProjectRepository,
     TaskRepository,
     UserRepository,
@@ -78,6 +85,29 @@ _users = UserRepository()
 # FastAPI evaluates it a single time per request (dependency cache), so the
 # handler also gets the Identity value to attribute the audit event.
 _GUARD = [Depends(check_client_contract)]
+
+
+@router.post(
+    "/businesses", response_model=BusinessResponse, status_code=201, dependencies=_GUARD,
+)
+async def create_business(
+    body: BusinessCreate, request: Request,
+    identity: Identity = Depends(require_session),  # noqa: B008
+):
+    async with _factory(request)() as session, session.begin():
+        user = await _users.get(session, identity.user_id)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        business = await _businesses.create(session, new_id(), {
+            "name": body.name, "owner_name": user.display_name,
+        })
+        await MembershipRepository().grant(session, user.id, business.id, "owner")
+        await _activity.append(session, business.id, {
+            "agent_name": user.display_name,
+            "kind": "system",
+            "text": "Business workspace created.",
+        })
+        return _business_response(business, _settings(request).contract_version)
 
 
 def _invalid_enum(detail: str) -> HTTPException:

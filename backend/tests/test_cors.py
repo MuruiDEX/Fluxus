@@ -52,6 +52,15 @@ async def test_preflight_rejects_unknown_origin(api_client: httpx.AsyncClient) -
     assert "access-control-allow-origin" not in {k.lower() for k in res.headers}
 
 
+async def test_provider_selection_accepts_browser_preflight(api_client: httpx.AsyncClient) -> None:
+    res = await api_client.options(
+        "/api/v1/businesses/rehearsal/providers/selection",
+        headers={**_PREFLIGHT, "Access-Control-Request-Method": "PUT"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.headers["access-control-allow-origin"] == _PREFLIGHT["Origin"]
+
+
 async def test_allowlist_stays_tight(api_client: httpx.AsyncClient) -> None:
     for origin in _ALLOWED:
         res = await _preflight(api_client, origin)

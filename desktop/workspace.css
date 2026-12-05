@@ -1,0 +1,22 @@
+:root { color-scheme: dark; font: 15px system-ui, sans-serif; background: #0b1326; color: #edf3ff; }
+body { margin: 0; }
+main { margin: auto; max-width: 58rem; padding: 1.6rem; }
+h1, h2, p { margin: 0 0 .85rem; }
+h1 { font-size: 1.55rem; }
+h2 { font-size: 1.05rem; }
+p { color: #bad0ee; }
+.workspace-root { overflow-wrap: anywhere; }
+.controls, .workspace { border: 1px solid #304363; border-radius: 12px; padding: 1rem; margin: 1rem 0; background: #121e35; }
+.controls:not([hidden]), form, .header { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+label { display: grid; gap: .3rem; }
+button, input, select { border-radius: 6px; font: inherit; color: inherit; padding: .48rem .65rem; background: #1c2c4b; border: 1px solid #48618e; }
+select { max-width: 17rem; }
+button:enabled { cursor: pointer; }
+button:disabled { opacity: .55; }
+:focus-visible { outline: 2px solid #7dcaff; outline-offset: 2px; }
+#up, #files, #preview, #trash { margin-top: .75rem; }
+#files { padding-left: 0; list-style: none; display: grid; gap: .3rem; }
+#files button { text-align: left; width: 100%; overflow-wrap: anywhere; }
+pre { padding: .8rem; background: #0b1326; white-space: pre-wrap; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+textarea { color: inherit; background: #0b1326; border: 1px solid #48618e; border-radius: 6px; width: min(80vw, 48rem); font: inherit; }

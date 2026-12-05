@@ -35,7 +35,33 @@ def _object(properties: dict[str, Any], required: list[str] | None = None) -> di
     return schema
 
 
+_WORKSPACE_OPERATIONS = (
+    ("list", "List permitted entries in a project folder", ()),
+    ("read", "Read a small UTF-8 file in the connected project folder", ()),
+    ("search", "Find names in a permitted project folder", ("query",)),
+    ("diff", "Preview current and proposed project file text", ("text",)),
+    ("create", "Propose a new project file for Desktop confirmation", ("text",)),
+    ("edit", "Propose a revision-checked edit for Desktop confirmation", ("text", "revision")),
+)
+
 CAPABILITIES: tuple[CapabilitySpec, ...] = (
+    *(
+        CapabilitySpec(
+            id=f"workspace.{name}",
+            title=f"Workspace {name}",
+            description=description,
+            risk=CapabilityRisk.WRITE if name in {"create", "edit"} else CapabilityRisk.READ,
+            approval=ApprovalPolicy.REQUIRED if name in {"create", "edit"} else ApprovalPolicy.NONE,
+            parameters=_object(
+                {
+                    "path": {"type": "array", "items": {"type": "string"}},
+                    **{key: {"type": "string"} for key in fields},
+                },
+                ["path", *fields],
+            ),
+        )
+        for name, description, fields in _WORKSPACE_OPERATIONS
+    ),
     CapabilitySpec(
         id="business.context",
         title="Business context",

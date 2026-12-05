@@ -96,7 +96,7 @@ async def run_execution(
     factory = _factory(request)
     timeout_s = body.timeout_s if body.timeout_s is not None else settings.llm_timeout_s
     timeout_s = min(timeout_s, settings.execution_max_timeout_s)
-    provider = create_provider(settings)
+    provider = None if settings.managed_providers_enabled else create_provider(settings)
     async with factory() as session:
         result = await execute_task(
             session,

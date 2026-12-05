@@ -1478,6 +1478,27 @@ class AuthSessionRepository:
         return (res.rowcount or 0) > 0
 
 
+    async def revoke_other_active(
+        self, session: AsyncSession, user_id: str, current_id: str
+    ) -> int:
+        from datetime import datetime
+
+        from sqlalchemy import update
+
+        now = datetime.now(UTC)
+        result = await session.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == user_id,
+                AuthSession.id != current_id,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.expires_at > now,
+            )
+            .values(revoked_at=now)
+        )
+        return result.rowcount or 0
+
+
 class MarketplaceRepository(BaseRepository[MarketplaceListing]):
     model = MarketplaceListing
     scoped = False  # global catalog

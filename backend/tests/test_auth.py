@@ -93,12 +93,12 @@ async def test_login_unknown_email_matches_wrong_password(
 
 async def test_login_throttled_after_budget(session: AsyncSession, test_engine) -> None:
     await _user(session)
-    async with await _client_for(test_engine) as client:
-        # Swap in a tight throttle through app state (same seam as prod code).
-        client._transport.app.state.login_throttle = LoginThrottle(2, 600)
-        assert (await _login(client, password="nope")).status_code == 401
-        assert (await _login(client, password="nope")).status_code == 401
-        res = await _login(client, password="nope")
+    settings = {"login_max_attempts": 2, "login_window_seconds": 600}
+    async with await _client_for(test_engine, **settings) as first:
+        assert (await _login(first, password="nope")).status_code == 401
+        assert (await _login(first, password="nope")).status_code == 401
+    async with await _client_for(test_engine, **settings) as second:
+        res = await _login(second, password="nope")
         assert res.status_code == 429
         assert res.json()["error"]["code"] == "rate_limited"
 
@@ -202,3 +202,115 @@ async def test_unknown_email_costs_a_password_verify(
         assert unknown.status_code == 401
         assert unknown.json()["error"]["code"] == "unauthorized"
     assert len(calls) == 1  # dummy-hash verify ran even with no such user
+
+
+async def test_account_self_service_survives_app_restart(session, test_engine):
+    await _user(session)
+    await _user(session, "u_foreign", "foreign@example.test")
+    async with (
+        await _client_for(test_engine) as current,
+        await _client_for(test_engine) as other_device,
+        await _client_for(test_engine) as foreign,
+    ):
+        assert (await _login(other_device)).status_code == 200
+        assert (await _login(foreign, email="foreign@example.test")).status_code == 200
+        logged_in = await _login(current)
+        assert logged_in.json()["businesses"] == []
+        headers = {"X-CSRF-Token": logged_in.json()["csrf_token"]}
+        profile = "/api/v1/auth/profile"
+        create = "/api/v1/businesses"
+        revoke = "/api/v1/auth/sessions/revoke-others"
+        for path, method, body in [
+            (profile, "PATCH", {"displayName": "Avery"}),
+            (create, "POST", {"name": "Northstar"}),
+            (revoke, "POST", None),
+        ]:
+            without_token = await current.request(method, path, json=body)
+            assert without_token.status_code == 403
+        assert (await current.patch(profile, headers=headers, json={
+            "displayName": "Avery", "email": "foreign@example.test",
+        })).status_code == 422
+        profile_save = await current.patch(
+            profile, headers=headers, json={"displayName": " Avery "},
+        )
+        assert profile_save.status_code == 200
+        assert profile_save.json()["displayName"] == "Avery"
+        business_ids = []
+        for name in ("Northstar Studio", "Northstar Labs"):
+            business = await current.post(create, headers=headers, json={"name": name})
+            assert business.status_code == 201, business.text
+            business_ids.append(business.json()["id"])
+            assert (await foreign.get(f"{create}/{business_ids[-1]}")).status_code == 404
+        assert len(set(business_ids)) == 2
+        assert (await current.patch(f"{create}/{business_ids[0]}", headers=headers,
+                                    json={"aiBudget": "10.00"})).status_code == 200
+        assert (await current.post(revoke, headers=headers)).json()["revoked"] == 1
+        assert (await current.post(revoke, headers=headers)).json()["revoked"] == 0
+        assert (await other_device.get("/api/v1/auth/me")).status_code == 401
+        assert (await foreign.get("/api/v1/auth/me")).status_code == 200
+        async with await _client_for(test_engine) as restarted:
+            restarted.cookies.update(current.cookies)
+            identity = (await restarted.get("/api/v1/auth/me")).json()
+            assert identity["user"]["displayName"] == "Avery"
+            assert set(identity["businesses"]) == set(business_ids)
+
+
+async def test_verified_registration_and_recovery(session, test_engine, tmp_path):
+    import json
+    from hashlib import sha256
+    from urllib.parse import parse_qs, urlsplit
+
+    from sqlalchemy import update
+
+    from app.persistence.models.account_challenge import AccountChallenge
+
+    settings = {"account_email_transport": "outbox", "account_outbox_path": str(tmp_path)}
+    auth = "/api/v1/auth"
+    email = "verified@example.test"
+    original = "fixture-password-old"
+    replacement = "fixture-password-new"
+
+    def token(kind, recipient):
+        messages = [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("*.json")]
+        (message,) = [m for m in messages if m["purpose"] == kind and m["to"] == recipient]
+        return parse_qs(urlsplit(message["link"]).fragment)[kind][0]
+
+    async with await _client_for(test_engine, **settings) as first:
+        response = await first.post(auth + "/register", json={"email": email})
+        assert response.status_code == 202
+        assert (await _login(first, email, original)).status_code == 401
+        registration = {"token": token("verify", email), "password": original,
+                        "displayName": "Verified Owner"}
+        assert (await first.post(auth + "/verify-email", json=registration)).status_code == 200
+        assert (await first.post(auth + "/verify-email", json=registration)).status_code == 400
+        assert (await _login(first, email, original)).status_code == 200
+        requested = await first.post(auth + "/forgot-password", json={"email": email})
+        unknown = await first.post(
+            auth + "/forgot-password", json={"email": "unknown@example.test"},
+        )
+        assert requested.status_code == unknown.status_code == 202
+        assert requested.json() == unknown.json()
+        assert len(list(tmp_path.glob("*.json"))) == 2
+        async with await _client_for(test_engine, **settings) as second:
+            reset = {"token": token("reset", email), "password": replacement}
+            invalid = await second.post(auth + "/reset-password", json={
+                "token": reset["token"], "password": "too-short",
+            })
+            assert invalid.status_code == 422
+            assert reset["token"] not in invalid.text and "too-short" not in invalid.text
+            assert (await second.post(auth + "/reset-password", json=reset)).status_code == 200
+            assert (await second.post(auth + "/reset-password", json=reset)).status_code == 400
+            assert (await first.get(auth + "/me")).status_code == 401
+            assert (await _login(second, email, original)).status_code == 401
+            assert (await _login(second, email, replacement)).status_code == 200
+            assert (await second.post(auth + "/register", json={
+                "email": "expiry@example.test",
+            })).status_code == 202
+            expired = token("verify", "expiry@example.test")
+            async with session.begin():
+                await session.execute(update(AccountChallenge).where(
+                    AccountChallenge.digest == sha256(expired.encode()).hexdigest(),
+                ).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+            assert (await second.post(auth + "/verify-email", json={
+                "token": expired, "password": original, "displayName": "Expired",
+            })).status_code == 400

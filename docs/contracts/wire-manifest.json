@@ -3,6 +3,11 @@
   "endpoints": [
     {
       "method": "POST",
+      "path": "/api/v1/auth/forgot-password",
+      "response": ""
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/auth/login",
       "response": ""
     },
@@ -15,6 +20,36 @@
       "method": "GET",
       "path": "/api/v1/auth/me",
       "response": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/auth/profile",
+      "response": "AccountProfileResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/register",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/reset-password",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/sessions/revoke-others",
+      "response": "SessionRevocationResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/verify-email",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses",
+      "response": "BusinessResponse"
     },
     {
       "method": "GET",
@@ -48,6 +83,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/agents/{agent_id}/capabilities",
+      "response": "AgentCapabilitiesResponse"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/businesses/{business_id}/agents/{agent_id}/capabilities",
       "response": "AgentCapabilitiesResponse"
     },
@@ -278,6 +318,86 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/providers",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/providers",
+      "response": "ProviderView"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/providers/selection",
+      "response": "ProviderSelectionsResponse"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/businesses/{business_id}/providers/selection",
+      "response": "ProviderSelection"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/businesses/{business_id}/providers/{provider_id}",
+      "response": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/businesses/{business_id}/providers/{provider_id}",
+      "response": "ProviderView"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/providers/{provider_id}/models",
+      "response": "ProviderModelsResponse"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices",
+      "response": "DeviceView"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/{device_id}",
+      "response": "DeviceView"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/{device_id}/heartbeat",
+      "response": "DeviceView"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/{device_id}/projects/{project_id}",
+      "response": "BindingInput"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/{device_id}/projects/{project_id}/operations",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/{device_id}/projects/{project_id}/operations/{operation_id}/result",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/{device_id}/projects/{project_id}/operations/{operation_id}/start",
+      "response": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/{device_id}/projects/{project_id}/poll",
+      "response": "Delivery"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/businesses/{business_id}/usage",
       "response": "UsageListResponse"
     },
@@ -319,6 +439,38 @@
   ],
   "generated_by": "backend/scripts/gen_wire_manifest.py (do not hand-edit)",
   "schemas": {
+    "AccountNameInput": {
+      "properties": {
+        "displayName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "displayName"
+      ]
+    },
+    "AccountProfileResponse": {
+      "properties": {
+        "contract": {
+          "default": "v1",
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "displayName",
+        "email",
+        "id"
+      ]
+    },
     "ActiveAttemptResponse": {
       "properties": {
         "agentId": {
@@ -420,6 +572,10 @@
         "maxLlmCalls": {
           "default": 1,
           "type": "integer"
+        },
+        "workspaceOptions": {
+          "default": [],
+          "type": "array"
         }
       },
       "required": [
@@ -1009,6 +1165,16 @@
         "goal",
         "id",
         "status"
+      ]
+    },
+    "BusinessCreate": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ]
     },
     "BusinessListResponse": {
@@ -2653,6 +2819,20 @@
       "required": [
         "outcome",
         "taskId"
+      ]
+    },
+    "SessionRevocationResponse": {
+      "properties": {
+        "contract": {
+          "default": "v1",
+          "type": "string"
+        },
+        "revoked": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revoked"
       ]
     },
     "TaskListResponse": {

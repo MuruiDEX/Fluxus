@@ -18,6 +18,7 @@ class Business(IdMixin, TimestampMixin, Base):
     __tablename__ = "businesses"
     __table_args__ = (CheckConstraint("ai_budget >= 0", name="ck_businesses_ai_budget_nonneg"),)
 
+    llm_connection_id: Mapped[str | None] = mapped_column(String(128))
     name: Mapped[str] = mapped_column(String(200))
     tagline: Mapped[str] = mapped_column(String(300), default="")
     industry: Mapped[str] = mapped_column(String(120), default="")

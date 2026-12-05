@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Cpu } from "lucide-react";
@@ -108,6 +109,10 @@ export default function LoginPage() {
             {busy ? "Signing in…" : "Log in"}
           </PrimaryButton>
         </form>
+        <div className="mt-4 flex flex-wrap gap-3 text-caption text-brand">
+          <Link href="/account-access" className="underline">Create account</Link>
+          <Link href="/account-access?mode=recovery" className="underline">Forgot password?</Link>
+        </div>
       </Card>
     </div>
   );

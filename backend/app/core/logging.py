@@ -27,7 +27,16 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
+def _omit_asgi_exception_value(record: logging.LogRecord) -> bool:
+    # Uvicorn logs this exception again after Starlette has sent our safe 500.
+    if record.exc_info and record.msg == "Exception in ASGI application\n":
+        record.exc_info = None
+        record.exc_text = None
+    return True
+
+
 def configure_logging(level: str = "INFO") -> None:
+    logging.getLogger("uvicorn.error").addFilter(_omit_asgi_exception_value)
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
     root = logging.getLogger()

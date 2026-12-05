@@ -123,6 +123,18 @@ export async function api<T>(
   return (await res.json()) as T;
 }
 
+export function apiUpdateAccountName(displayName: string) {
+  return api<ApiUser>("/api/v1/auth/profile", { method: "PATCH", body: { displayName } });
+}
+
+export function apiRevokeOtherSessions() {
+  return api<{ revoked: number }>("/api/v1/auth/sessions/revoke-others", { method: "POST" });
+}
+
+export function apiCreateBusiness(name: string) {
+  return api<ApiBusiness>("/api/v1/businesses", { method: "POST", body: { name } });
+}
+
 export async function apiLogin(email: string, password: string) {
   const data = await api<{ user: ApiUser; csrf_token: string; businesses: string[] }>(
     "/api/v1/auth/login",
@@ -305,7 +317,12 @@ export interface ApiActivityEvent {
   contract: string;
 }
 
+export type BrainSource = "manual" | "project_learning";
+
 export interface ApiBrainEntry {
+  sourceType?: BrainSource | null;
+  sourceProjectId?: string | null;
+  sourceProjectTitle?: string | null;
   id: string;
   businessId: string;
   category: BrainCategory;
@@ -334,6 +351,8 @@ export type ActivityFilter = PageParams & {
 
 export type BrainFilter = PageParams & {
   category?: BrainCategory;
+  sourceType?: BrainSource;
+  q?: string;
 };
 
 export type UsageCostSource = "provider" | "tariff" | "unknown";
@@ -571,6 +590,8 @@ export async function apiListBrain(businessId: string, filter?: BrainFilter, opt
     limit: filter?.limit,
     offset: filter?.offset,
     category: filter?.category,
+    source_type: filter?.sourceType,
+    q: filter?.q,
   };
   return api<ApiPage<ApiBrainEntry>>(
     `/api/v1/businesses/${id(businessId)}/brain${pageQuery(params)}`,
@@ -778,6 +799,14 @@ export interface ApiFinalReport {
   failed_tasks: ApiFinalFailedEntry[];
   limitations: string[];
   recommendations: string[];
+  artifacts?: {
+    operationId: string;
+    taskId: string;
+    generation: number;
+    path: string[];
+    revision: string;
+    bytes: number;
+  }[];
 }
 
 export interface ApiFinalLearning {
@@ -1109,6 +1138,19 @@ export interface BrainCreateInput {
   category: string;
   title: string;
   body?: string;
+}
+
+export async function apiPatchBrain(businessId: string, entryId: string, input: BrainCreateInput) {
+  return api<ApiBrainEntry>(`/api/v1/businesses/${id(businessId)}/brain/${id(entryId)}`, {
+    method: "PATCH",
+    body: input,
+  });
+}
+
+export async function apiDeleteBrain(businessId: string, entryId: string) {
+  return api<{ id: string; deleted: boolean }>(`/api/v1/businesses/${id(businessId)}/brain/${id(entryId)}`, {
+    method: "DELETE",
+  });
 }
 
 export async function apiCreateBrain(

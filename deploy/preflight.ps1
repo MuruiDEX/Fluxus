@@ -177,11 +177,16 @@ if (-not $values['APP_DATABASE_URL'].StartsWith('postgresql+asyncpg://')) {
   }
 }
 
-# --- 6. mock LLM = real data, offline AI (never a silent demo fallback). ---
+# --- 6. LIVE AI uses a managed connection or a legacy real provider. ---
 $provider = ''
 if ($values.ContainsKey('APP_LLM_PROVIDER')) { $provider = $values['APP_LLM_PROVIDER'].Trim().ToLowerInvariant() }
-if ($provider -eq '' -or $provider -eq 'mock') {
-  Write-Info 'APP_LLM_PROVIDER is mock: the stack serves real database data while AI execution stays offline.'
+$managed = $values.ContainsKey('APP_MANAGED_PROVIDERS_ENABLED') -and $values['APP_MANAGED_PROVIDERS_ENABLED'] -match '^(true|1|yes|on|t|y)$'
+if ($managed) {
+  if (-not $values.ContainsKey('APP_PROVIDER_ENCRYPTION_KEY') -or [string]::IsNullOrWhiteSpace($values['APP_PROVIDER_ENCRYPTION_KEY'])) {
+    Write-Fail -Code 2 -Message 'Managed providers require APP_PROVIDER_ENCRYPTION_KEY on the API and worker.'
+  }
+} elseif ($provider -eq '' -or $provider -eq 'mock') {
+  Write-Info 'LIVE AI execution requires a real connection. The worker will refuse to start with the mock provider.'
 } elseif (-not $values.ContainsKey('APP_LLM_API_KEY') -or [string]::IsNullOrWhiteSpace($values['APP_LLM_API_KEY'])) {
   Write-Fail -Code 2 -Message 'APP_LLM_PROVIDER requests real execution but APP_LLM_API_KEY is blank.'
 }

@@ -151,6 +151,24 @@ Development alternative: `npm run dev` (port 3000) + backend as above.
 E2E against production builds: `npm run test:e2e` (DEMO) and
 `npm run test:e2e:live` (LIVE backend + Postgres + stub LLM, test-only).
 
+### Public Demo 0.1
+
+Host the frontend on a separate public origin with build-time `NEXT_PUBLIC_APP_MODE=demo`.
+From `frontend/`, run `npm ci` and `node scripts/build.mjs demo` with the repository's supported Node version.
+On a standalone Node host, copy `public/` and `.next/static/` into `.next/standalone/public/` and
+`.next/standalone/.next/static/`, then run `node .next/standalone/server.js` behind HTTPS.
+Set `PORT` to the platform's assigned port and `HOSTNAME=0.0.0.0` if the platform requires it.
+
+Keep `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_ALLOW_INSECURE_API` unset for this deployment.
+Use a clean build environment with only repository synthetic fixtures. The demo needs only the frontend
+and the public mode setting. Database URLs, provider keys, customer data, and the LIVE API proxy belong
+outside the demo environment and deployment bundle.
+
+Use synthetic inputs during the public walkthrough. Submit a Northstar Fitness goal via Ask Fluxus, answer Team Lead, and launch the plan.
+Open AI Office and let both simulated tasks finish. Return to the project, open the final report, and follow
+the saved knowledge link through Business Brain back to its source. Check that the network log has zero
+`/api/v1/` calls. Reload to restore the seeded demo state.
+
 ## 7. NEXT_PUBLIC_API_URL
 
 Public, baked at `npm run build` time. Local: `http://127.0.0.1:8000`.
@@ -530,3 +548,55 @@ To run the existing LIVE intake and workflow regression suite without
 Docker, point `FLUXUS_LEGACY_E2E_DB` at a separate fresh loopback database
 named `muse_live_e2e` on a non-development port, then run
 `npx playwright test -c playwright.live.config.ts e2e/live-intake.spec.ts e2e/live-workflow.spec.ts`.
+
+## Demo 0.2 account access and managed providers
+
+Apply migrations through `0023_provider_selection` in the LIVE environment.
+If the Turbopack CSS subprocess exits early on Windows, rerun the standard
+LIVE build from `frontend/` with `$env:NODE_PATH=(Resolve-Path node_modules).Path`.
+The repository configures its Tailwind loader for Turbopack.
+For loopback account tests, set `APP_ACCOUNT_EMAIL_TRANSPORT=outbox`, point
+`APP_ACCOUNT_OUTBOX_PATH` to a private temporary directory, and set
+`APP_ACCOUNT_PUBLIC_ORIGIN` to the local frontend origin. Inspect the outbox
+using synthetic addresses. Treat its links as credentials, and keep the
+directory outside static hosting and version control.
+
+For real mail, set `APP_ACCOUNT_EMAIL_TRANSPORT=smtp`, configure a canonical
+HTTPS `APP_ACCOUNT_PUBLIC_ORIGIN`, an authorized `APP_ACCOUNT_EMAIL_SENDER`,
+and `APP_ACCOUNT_SMTP_HOST`, `APP_ACCOUNT_SMTP_PORT`,
+`APP_ACCOUNT_SMTP_USERNAME`, and `APP_ACCOUNT_SMTP_PASSWORD`. The transport
+requires implicit TLS. Keep recovery disabled until receipt and link behavior
+have been checked with a real mailbox. Configure trusted proxy addresses so
+client IP throttling works consistently across API replicas.
+
+For managed provider routing, set `APP_MANAGED_PROVIDERS_ENABLED=true` on the
+API and worker, and give both the same stable `APP_PROVIDER_ENCRYPTION_KEY`
+from the secret store. Owners configure OpenRouter or OpenAI in **Settings →
+Models & Providers**. Add operator-verified rates to `APP_USAGE_TARIFFS_JSON`
+for each enabled execution model under `openrouter` or `openai_compat`.
+Discovery uses read-only provider endpoints. OpenRouter checks the key,
+DeepSeek checks balance availability, and OpenAI checks access to the model
+catalog. Custom gateway discovery checks catalog reachability. A public
+catalog cannot prove that a key can run completions. Execution requires a
+model tariff and uses the existing project and business budget limits.
+Production rejects the mock adapter. Use the test environment for deterministic
+checks.
+
+For DeepSeek, configure tariffs under `deepseek` with the exact model IDs.
+Use conservative rates for the approved model and account. DeepSeek prices
+can depend on cache use and time of day. The settings panel displays operator
+tariffs as estimates. Discovery displays the context and output limits
+published by DeepSeek when available.
+
+Custom gateways require an operator-managed JSON map in
+`APP_CUSTOM_PROVIDER_ENDPOINTS`, shared by the API and worker. Map each
+trusted canonical HTTPS base URL to an approved public IPv4 address. Use a
+DNS hostname, the default TLS port and an optional base path. The backend
+sends connections to the specified IP and verifies the certificate against
+the HTTPS hostname. Redirects and environment proxies are disabled. Update
+the IP pin only after independently verifying the provider's new address
+and apply the same change to both processes. Use the tariff provider ID
+shown in Settings for that gateway. Gateway model IDs can be entered
+manually if it does not implement discovery. Keep network egress policy
+restricted to intended providers. Local or private addresses are outside
+this transport. Ollama requires a separate desktop connector.

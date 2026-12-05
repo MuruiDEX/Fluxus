@@ -202,6 +202,9 @@ export interface Approval {
 }
 
 export interface BrainEntry {
+  sourceType?: "manual" | "project_learning" | null;
+  sourceProjectId?: string | null;
+  sourceProjectTitle?: string | null;
   id: ID;
   businessId: ID;
   category:

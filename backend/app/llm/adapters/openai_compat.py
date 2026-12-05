@@ -35,6 +35,7 @@ import json
 import random
 import time
 from collections.abc import AsyncIterator
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 import httpx
@@ -145,7 +146,7 @@ def _details_count(node: Any, key: str) -> int | None:
     return _nonnegative_count(node.get(key))
 
 
-def _extract_usage(payload: dict[str, Any]) -> LlmUsage:
+def _extract_usage(payload: dict[str, Any], *, openrouter: bool = False) -> LlmUsage:
     usage = payload.get("usage")
     if not isinstance(usage, dict):
         # No usage object at all: reported stays False so the cost path can
@@ -173,12 +174,21 @@ def _extract_usage(payload: dict[str, Any]) -> LlmUsage:
     else:
         total = expected_total
 
+    cost = None
+    if openrouter and type(usage.get("cost")) in (str, int, float):
+        try:
+            reported_cost = Decimal(str(usage["cost"]))
+            if reported_cost.is_finite() and reported_cost >= 0:
+                cost = reported_cost
+        except InvalidOperation:
+            pass
     return LlmUsage(
         prompt_tokens=prompt,
         completion_tokens=completion,
         total_tokens=total,
         cached_tokens=_details_count(usage.get("prompt_tokens_details"), "cached_tokens"),
         reasoning_tokens=_details_count(usage.get("completion_tokens_details"), "reasoning_tokens"),
+        cost_estimate=cost,
         reported=True,
     )
 
@@ -188,6 +198,13 @@ def _error_for_status(status: int) -> LlmError:
         return ProviderAuthError(f"Provider rejected server credentials (HTTP {status}).")
     if status == 429:
         return RateLimitedError(f"Provider rate limit (HTTP {status}).")
+    if status == 402:
+        return ProviderError("The provider requires an available balance.", details={"status": 402})
+    if status == 404:
+        return ProviderError(
+            "The provider could not find the selected model or completion endpoint.",
+            details={"status": 404},
+        )
     if status == 408:
         # The provider received the request but did not answer in time. It may
         # still have processed (and billed) the call, so this is NOT proof of a
@@ -219,6 +236,8 @@ class OpenAICompatProvider:
         max_retries: int = 2,
         max_tokens_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens",
         transport: httpx.AsyncBaseTransport | None = None,
+        trust_env: bool = True,
+        openrouter_max_price: dict[str, float] | None = None,
     ) -> None:
         if not api_key:
             raise LlmConfigurationError("OpenAICompatProvider requires a non-empty api_key.")
@@ -231,9 +250,11 @@ class OpenAICompatProvider:
         self._max_retries = max(0, max_retries)
         self._max_tokens_param = max_tokens_param
         self._transport = transport
+        self._trust_env = trust_env
+        self._openrouter_max_price = openrouter_max_price
         # Idempotency-Key is only documented for the official OpenAI endpoint.
         # Sending it to arbitrary compatible gateways is avoided unless opted in.
-        self._supports_idempotency = self._base_url.startswith("https://api.openai.com")
+        self._supports_idempotency = httpx.URL(self._base_url).host == "api.openai.com"
 
     def _headers(self, request: LlmRequest | None = None) -> dict[str, str]:
         # The single place the key is ever used. Never log this dict.
@@ -255,7 +276,19 @@ class OpenAICompatProvider:
         if request.temperature is not None:
             body["temperature"] = request.temperature
         if request.structured is not None:
-            body["response_format"] = self._response_format(request.structured)
+            body["response_format"] = (
+                {"type": "json_object"}
+                if self.name == "deepseek" or self.name.startswith("custom-")
+                else self._response_format(request.structured)
+            )
+        if self.name == "deepseek":
+            body["thinking"] = {"type": "disabled"}
+        if self._openrouter_max_price is not None:
+            body["provider"] = {
+                "require_parameters": True,
+                "max_price": self._openrouter_max_price,
+            }
+            body["usage"] = {"include": True}
         return body
 
     @staticmethod
@@ -408,7 +441,10 @@ class OpenAICompatProvider:
         raise last_error
 
     def _client(self, timeout_s: float) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=self._transport, timeout=timeout_s)
+        return httpx.AsyncClient(
+            transport=self._transport, timeout=timeout_s, trust_env=self._trust_env,
+            follow_redirects=False,
+        )
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
         deadline_s = self._total_deadline_s(request)
@@ -426,7 +462,10 @@ class OpenAICompatProvider:
                     raise BadResponseError(f"Provider returned non-JSON body: {exc}") from exc
                 text = _extract_text(payload)
                 data = self._prepare_structured(text, request.structured)
-                usage = _extract_usage(payload) if isinstance(payload, dict) else LlmUsage()
+                usage = (
+                    _extract_usage(payload, openrouter=self._openrouter_max_price is not None)
+                    if isinstance(payload, dict) else LlmUsage()
+                )
                 request_id = payload.get("id") if isinstance(payload, dict) else None
                 return LlmResponse(
                     text=text,
@@ -435,7 +474,7 @@ class OpenAICompatProvider:
                     model=str(payload.get("model", "")) if isinstance(payload, dict) else "",
                     provider_request_id=str(request_id) if request_id else None,
                     attempts=attempts,
-                    metadata={"provider": "openai_compat"},
+                    metadata={"provider": self.name},
                 )
         except TimeoutError as exc:
             # `asyncio.timeout` only; external CancelledError propagates

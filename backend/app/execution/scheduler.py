@@ -413,7 +413,7 @@ async def run_once(
     async with factory() as session:
         result = await execute_task(
             session,
-            provider_factory(settings),
+            None if settings.managed_providers_enabled else provider_factory(settings),
             ExecutionRequest(
                 scope.business_id,
                 scope.project_id,

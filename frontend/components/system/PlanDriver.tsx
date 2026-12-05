@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
+import Link from "next/link";
 import {
   ApiError,
   apiFinalizeBrief,
@@ -473,6 +474,22 @@ export function FinalReportView({ result }: { result: ApiFinalize }) {
     <div data-testid="final-report" className="flex w-full flex-col gap-2">
       <p className="text-[12.5px] font-bold">Final report</p>
       <p className="text-[12px] text-ink-500">{report.goal}</p>
+      {!!report.artifacts?.length && (
+        <section aria-label="Workspace artifacts" className="space-y-1">
+          <p className="text-[12px] font-semibold">Workspace artifacts</p>
+          <ul className="space-y-1 text-[12px]">
+            {report.artifacts.map((artifact) => (
+              <li key={artifact.operationId} className="break-all">
+                {artifact.path.join("/")} · {artifact.bytes} B · attempt {artifact.generation}
+                <span className="block text-ink-500" title={artifact.revision}>
+                  {report.completed_tasks.find((task) => task.id === artifact.taskId)?.title ?? artifact.taskId}
+                  {" · SHA-256 "}{artifact.revision.slice(0, 12)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {report.completed_tasks.length > 0 && (
         <div>
           <p className="text-[12px] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -513,6 +530,7 @@ export function FinalReportView({ result }: { result: ApiFinalize }) {
               {l.title} — {l.body}
             </p>
           ))}
+          <Link href="/brain" className="text-caption text-brand underline">View saved knowledge</Link>
         </div>
       )}
       <p className="text-[11px] text-ink-400">
