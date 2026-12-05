@@ -1,6 +1,10 @@
 # Demo 0.2 checkpoint manifest
 
-Reviewed against local `main` at `0264142`. This lists checkout paths for review before staging. Earlier account, provider, Business Brain and runtime work is mixed in the checkout. Paths that contain earlier work should be reviewed together with their contracts and tests.
+The baseline is local `main` at `0264142`. The account, provider, Business
+Brain and runtime checkpoint is already recorded on `feat/demo-0.2` in
+`b98544f`. The lists below preserve the original checkpoint inventory. Release
+follow-ups cover the Desktop workspace interface, the Windows build output
+location, and the owner acceptance instructions.
 
 Desktop runtime hardening covers the Windows profile policy, project-directory identity, and local reconciliation. The accompanying PostgreSQL and Electron harnesses use deterministic model responses and temporary files.
 
@@ -122,6 +126,7 @@ Desktop runtime hardening covers the Windows profile policy, project-directory i
 - `docs/deployment.md`
 - `docs/early-access-roadmap.md`
 - `docs/demo-02-checkpoint-manifest.md`
+- `docs/demo-02-release-notes.md`
 
 ## Separate review
 
@@ -129,7 +134,10 @@ Desktop runtime hardening covers the Windows profile policy, project-directory i
 - `frontend/e2e-prod/demo-release.spec.ts`
 - `frontend/playwright.prod.config.ts`
 
-The separate-review paths cover the Demo 0.1 public scenario and a detached deployment heading. Keep them out of the runtime checkpoint. The main deployment guide contains changes from both releases, so review it by section.
+The Demo 0.1 public scenario and Playwright configuration on the existing
+Demo 0.2 branch match the snapshots on `codex/demo-0.1-release` at `74a0d51`.
+The detached deployment heading remains untracked. The main deployment guide
+contains material from both releases.
 
 ## Exclude from staging
 

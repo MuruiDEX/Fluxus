@@ -19,7 +19,7 @@ npm run build:windows
 
 For development use `npm start` with the same environment variable. The
 installer embeds the configured origin. Output is under
-`artifacts/desktop-workspaces/` with a versioned setup executable and SHA-256 file.
+`artifacts/demo-0.2/release-windows/` with a versioned setup executable and SHA-256 file.
 If the builder's download stalls, set `FLUXUS_ELECTRON_ARCHIVE` to an official
 Windows x64 Electron release ZIP for the exact version in `package.json`.
 The builder checks it against the pinned package checksum.
@@ -47,6 +47,9 @@ local user-profile path, rejects junctions, symlinks and hard-linked project
 files, and binds agent grants to the managed project directory identity.
 These checks do not provide handle-relative isolation against another program
 with permission to modify that profile.
+The panel shows both managed paths. Use **Open project folder in Explorer** to
+open the selected project. Use **Revoke project access** to remove both grants
+for that project while keeping the desktop enrolled.
 
 The panel supports text preview, file and folder creation, rename, and
 confirmed removal of files or empty folders to the Recycle Bin. Text edits

@@ -29,7 +29,7 @@ async function packageWindows() {
       ...(localArchive ? { electronDist: resolve(localArchive) } : {
         electronDownload: { checksums: { [archive]: checksum } },
       }),
-      directories: { output: "../artifacts/desktop-workspaces" },
+      directories: { output: "../artifacts/demo-0.2/release-windows" },
       files: [
         "main.cjs", "origin.cjs", "workspaces.cjs", "workspace-window.cjs",
         "local-runtime.cjs", "runtime-device-store.cjs",
