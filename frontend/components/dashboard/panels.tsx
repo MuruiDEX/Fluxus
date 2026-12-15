@@ -30,6 +30,8 @@ import { Avatar, ProgressBar, TaskStatusBadge } from "@/components/system/badges
 import { Card, Skeleton } from "@/components/system/ui";
 import { cn } from "@/lib/cn";
 import { goalHref } from "@/lib/intake-goal";
+import { formatWhen } from "@/lib/live/datetime";
+import { recentActivityText } from "@/lib/activity-text";
 import type { ActivityEvent, Agent, Approval, Project, Task } from "@/lib/domain/types";
 
 export type DataState = "idle" | "loading" | "ready" | "error";
@@ -149,9 +151,7 @@ export function SystemOverview({
   const activeAgents = hired.filter((agent) =>
     ["working", "thinking", "reviewing"].includes(agent.status),
   );
-  const openTasks = tasks.filter((task) =>
-    ["working", "waiting_dependency", "waiting_assets", "waiting_approval"].includes(task.status),
-  );
+  const available = hired.filter((agent) => agent.status === "available");
   const completedTasks = tasks.filter((task) => task.status === "completed");
   const pendingApprovals = approvals.filter((approval) => approval.status === "pending");
   return (
@@ -165,7 +165,7 @@ export function SystemOverview({
           hint={
             agentsState === "error"
               ? "Team data unavailable"
-              : agentsState !== "ready" ? "Loading team" : `${hired.length} hired · ${agents.length - hired.length} available`
+              : agentsState !== "ready" ? "Loading team" : `${hired.length} hired · ${available.length} available`
           }
           tone="brand"
         >
@@ -186,7 +186,7 @@ export function SystemOverview({
         <StatTile
           icon={ListChecks}
           label="Open tasks"
-          value={tasksState === "error" ? "—" : tasksState !== "ready" ? "…" : String(openTasks.length)}
+          value={tasksState === "error" ? "—" : tasksState !== "ready" ? "…" : String(tasks.length - completedTasks.length)}
           hint={
             tasksState === "error"
               ? "Task data unavailable"
@@ -748,7 +748,7 @@ export function HealthPanel({
         {typeof healthScore === "number" && (
           <HealthRow label="Business health" value={`${healthScore}/100`} />
         )}
-        {lastActivity && <HealthRow label="Last activity" value={lastActivity} />}
+        {lastActivity && <HealthRow label="Last activity" value={formatWhen(lastActivity)} />}
       </div>
     </Card>
   );
@@ -814,9 +814,12 @@ export function RecentActivity({
                   className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", activityTone(event.kind))}
                 />
                 <p className="min-w-0 flex-1 text-caption leading-5 text-fg-muted">
-                  <span className="font-semibold text-fg">{event.agentName}</span> — {event.text}
+                  {event.agentName && !/^[a-f0-9]{32}$/i.test(event.agentName) && (
+                    <span className="font-semibold text-fg">{event.agentName} — </span>
+                  )}
+                  {recentActivityText(event.text)}
                 </p>
-                <span className="shrink-0 text-micro text-fg-subtle">{event.at}</span>
+                <span title={event.at} className="shrink-0 text-micro text-fg-subtle">{formatWhen(event.at)}</span>
               </li>
             ))}
           </ul>

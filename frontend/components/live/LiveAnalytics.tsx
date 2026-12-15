@@ -1,5 +1,7 @@
 "use client";
 
+import { formatUsageCost as money } from "@/lib/live/mappers";
+
 import { memo, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { Card, LiveBadge, PageHeader, PrimaryButton, Skeleton } from "@/components/system/ui";
@@ -23,12 +25,10 @@ const CALL_KIND_LABELS: Record<string, string> = {
   brief_summary: "Brief summary",
   plan_generation: "Plan generation",
   brief_finalize: "Brief finalize",
+  conversation: "Conversation",
   "": "Unclassified",
 };
 
-function money(value: number): string {
-  return `$${value.toFixed(2)}`;
-}
 
 /**
  * Renders a server figure, a loading skeleton, or an explicit "—". A failed

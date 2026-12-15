@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, Menu, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, session } = require("electron");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { applicationOrigin, isAppPage } = require("./origin.cjs");
@@ -24,6 +24,7 @@ function createWindow(origin) {
     icon: join(__dirname, "fluxus.ico"),
     webPreferences: {
       session: clientSession,
+      preload: join(__dirname, "project-preload.cjs"),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -67,10 +68,20 @@ function createWindow(origin) {
   }
 
   const openWorkspace = workspaceMenu(window, origin, clientSession, app.getPath("userData"));
+  const openChannel = "fluxus:open-project-workspace";
+  const id = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+  ipcMain.handle(openChannel, (event, businessId, projectId) => {
+    if (event.sender !== contents || !event.senderFrame || event.senderFrame !== contents.mainFrame
+      || !isAppPage(event.senderFrame.url, origin)
+      || typeof businessId !== "string" || !id.test(businessId)
+      || typeof projectId !== "string" || !id.test(projectId)) return false;
+    return openWorkspace({ business: businessId, project: projectId });
+  });
+  window.once("closed", () => ipcMain.removeHandler(openChannel));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Fluxus", submenu: [
       { label: "Reload workspace", accelerator: "CmdOrCtrl+R", click: () => contents.reload() },
-      { label: "Project workspace…", click: openWorkspace },
+      { label: "Project workspace…", click: () => openWorkspace() },
       { role: "quit" },
     ] },
     { role: "editMenu" },

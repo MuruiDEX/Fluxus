@@ -26,8 +26,10 @@ const reasons: Record<string, string> = {
   external_action_pending: "Waiting for the external action to settle.",
   external_action_unknown: "The external action outcome is uncertain.",
   ambiguous_execution: "The previous attempt needs reconciliation.",
-  budget_exceeded: "The project or business AI budget would be exceeded.",
+  budget_exceeded: "The agent, project or business AI budget would be exceeded.",
   budget_unpriced: "A usage price is required under the current AI budget policy.",
+  agent_budget_unpriced: "Select a priced model for this agent before retrying.",
+  continuation_ready: "The next plan is saved and ready to start.",
   access_revoked: "The run authorizer no longer has access.",
   task_failed: "A task failed. Review its result before retrying.",
   retry_required: "Review the previous attempt before authorizing a retry.",
@@ -45,7 +47,7 @@ export function ProjectRunStatus({ run, tasks, approvals, agents, stale = false 
   const counts = useMemo(() => summarizeRunTasks(tasks, approvals), [tasks, approvals]);
   const active = tasks.find((task) => task.id === run.activeTaskId);
   const agent = agents.find((item) => item.id === active?.ownerAgentId);
-  const state = states[run.state];
+  const state = run.reasonCode === "continuation_ready" ? states.idle : states[run.state];
   return (
     <div className="min-w-0 space-y-1.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">

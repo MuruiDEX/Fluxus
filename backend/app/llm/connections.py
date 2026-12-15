@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 
 from app.core.config import Settings
 from app.integrations.crypto import CredentialCipher
@@ -61,6 +61,19 @@ async def load_business_provider(
                 Business.id == business_id,
             )
         )
+        if connection_id is None:
+            enabled_connection = await session.scalar(
+                select(exists().where(
+                    ProviderConnection.business_id == business_id,
+                    ProviderConnection.enabled.is_(True),
+                ))
+            )
+            raise LlmConfigurationError(
+                "No default provider is assigned for this business.",
+                details={
+                    "reason": "default_missing" if enabled_connection else "connection_missing",
+                },
+            )
     row = await session.scalar(
         select(ProviderConnection).where(
             ProviderConnection.business_id == business_id,
@@ -69,7 +82,10 @@ async def load_business_provider(
         )
     )
     if row is None:
-        raise LlmConfigurationError("Select an enabled connection in Models & Providers.")
+        raise LlmConfigurationError(
+            "Select an enabled connection in Models & Providers.",
+            details={"reason": "connection_unavailable"},
+        )
     origin = connection_origin(settings, row.kind, row.base_url)
     provider_id = tariff_provider(row.kind, origin)
     model = model_override or row.model
@@ -77,6 +93,7 @@ async def load_business_provider(
     if tariff is None:
         raise LlmConfigurationError(
             "The selected provider and model need a configured usage tariff.",
+            details={"reason": "model_unpriced"},
         )
     try:
         key = CredentialCipher(settings.provider_encryption_key.get_secret_value()).decrypt(
@@ -85,6 +102,7 @@ async def load_business_provider(
     except IntegrationCredentialsUnavailable as exc:
         raise LlmConfigurationError(
             "Provider credentials are unavailable. Reconnect the provider.",
+            details={"reason": "credentials_unavailable"},
         ) from exc
     transport = connection_transport(settings, row.kind, origin)
     # OpenRouter expects ceilings per million tokens, while the ledger uses per thousand.

@@ -17,12 +17,13 @@ Local Ollama connectivity remains a separate milestone.
 Use the owner's authorized HTTPS origin. The hosted Next.js frontend must
 serve LIVE and expose the Fluxus API under the same origin for Desktop.
 Point the FastAPI service and worker at the same PostgreSQL database, apply
-migrations through `0025_runtime_operations`, and configure the managed
+migrations through `0028_conversations`, and configure the managed
 provider and runtime encryption settings on both processes. Provide the
 allowlisted origin, secure sessions, and the versioned API contract.
 Configure the account email transport for registration and recovery. Keep
 Google OAuth disabled until it is configured. Follow the
 [deployment guide](deployment.md#demo-02-account-access-and-managed-providers).
+For the loopback Windows rehearsal, follow [Native local LIVE](demo-02-local-live.md).
 
 ## Build and verify Windows x64
 

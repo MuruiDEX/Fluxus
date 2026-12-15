@@ -70,11 +70,23 @@ async def test_provider_configuration_is_scoped_and_encrypted(session, api_clien
     assert row.encrypted_key and row.encrypted_key != key
     assert (await api_client.get(url.replace(BIZ, BIZ_OTHER))).status_code == 404
 
+    provider_url = f"{url}/{provider_id}"
+    replacement = "synthetic-replacement-key"
+    assert (await api_client.patch(provider_url, json={"apiKey": replacement})).status_code == 403
+    foreign = await api_client.patch(
+        provider_url.replace(BIZ, BIZ_OTHER), headers=headers, json={"apiKey": replacement}
+    )
+    assert foreign.status_code == 404
+    rotated = await api_client.patch(provider_url, headers=headers, json={"apiKey": replacement})
+    assert rotated.status_code == 200 and replacement not in rotated.text
+    await session.refresh(row)
+    assert replacement not in row.encrypted_key
+
     async def catalog(origin, supplied_key, *, kind, transport):
         from app.api.v1.providers import ProviderModelsResponse
 
         assert origin == "https://openrouter.ai/api/v1"
-        assert supplied_key == key
+        assert supplied_key == replacement
         assert kind == "openrouter" and transport is None
         return ProviderModelsResponse(models=["vendor/model"])
 
@@ -127,6 +139,7 @@ async def test_managed_routing_uses_provider_models_and_existing_ledger(
     url = base + "/providers"
     no_provider = await api_client.post(base + "/briefs", headers=headers, json={"goal": "Plan"})
     assert no_provider.status_code == 503
+    assert "Add a connection" in no_provider.json()["error"]["message"]
     models = ["vendor/lead", "vendor/agent"]
     for model in models:
         register_tariff(Tariff("openrouter", model, Decimal("0.04"), Decimal("0.05")))
@@ -142,6 +155,15 @@ async def test_managed_routing_uses_provider_models_and_existing_ledger(
     )
     assert row.status_code == 201
     provider = row.json()["id"]
+    for mode in ("ask", "plan"):
+        no_default = await api_client.post(
+            base + "/conversation",
+            headers=headers,
+            json={"expectedVersion": 0, "mode": mode, "text": "Compare cohorts"},
+        )
+        assert no_default.status_code == 503
+        assert no_default.json()["error"]["code"] == "provider_not_configured"
+        assert "Business default and Team Lead" in no_default.json()["error"]["message"]
     selection = f"{url}/selection"
     assert (
         await api_client.put(

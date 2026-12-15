@@ -8,6 +8,9 @@ import { Card, GhostLink, LiveBadge, PageHeader, PrimaryButton } from "@/compone
 import { EngineControls } from "@/components/system/EngineControls";
 import { ProjectWorkflowPanel, useProjectWorkflow } from "@/components/system/PlanDriver";
 import { ProjectEditButton } from "@/components/system/ProjectEdit";
+import { Button } from "@/components/system/controls";
+import { useLiveWrites } from "@/lib/store/writes";
+import { ProjectReadiness } from "@/components/system/ProjectReadiness";
 import { TaskRunButton } from "@/components/system/TaskRun";
 import { UsagePanel } from "@/components/system/UsagePanel";
 import { useSession } from "@/lib/store/auth";
@@ -275,6 +278,8 @@ function LiveProjectDetail({ businessId, projectId }: { businessId: string; proj
   const projectTasks = tasksSlice.key === `${businessId}/${projectId}` ? tasksSlice.tasks : [];
   const enabled = status === "ready" && project?.businessId === businessId && project.id === projectId;
   const execution = useProjectWorkflow(businessId, projectId, enabled);
+  const archiveWrite = useLiveWrites((s) => s.projects[`${businessId}/${projectId}`]);
+  const patchProject = useLiveWrites((s) => s.patchProject);
 
   useEffect(() => {
     void load(businessId, projectId);
@@ -345,7 +350,20 @@ function LiveProjectDetail({ businessId, projectId }: { businessId: string; proj
       approvals={approvals}
       managed={execution.run.run?.schedulingMode === "managed"}
       badge={<LiveBadge />}
-      projectEditSlot={<ProjectEditButton businessId={businessId} project={project} />}
+      projectEditSlot={<div className="flex flex-wrap gap-2">
+        {execution.workflow?.finalization && !project.archived &&
+          <GhostLink href={`/projects/new?project=${encodeURIComponent(project.id)}`}>Continue in Ask Fluxus</GhostLink>}
+        {!execution.workflow?.finalization && !project.archived &&
+          <GhostLink href={`/projects/new?project=${encodeURIComponent(project.id)}`}>Ask Fluxus about this project</GhostLink>}
+        {project.archived && <Badge tone="neutral">Archived</Badge>}
+        {execution.workflow?.canArchive && <Button type="button" size="sm" variant="outline"
+          loading={archiveWrite?.phase === "saving"}
+          onClick={() => void patchProject(businessId, projectId, { archived: !project.archived })}>
+          {project.archived ? "Restore project" : "Archive project"}
+        </Button>}
+        {archiveWrite?.phase === "error" && <p role="alert" className="text-caption text-danger-fg">{archiveWrite.message}</p>}
+        <ProjectEditButton businessId={businessId} project={project} />
+      </div>}
       engineSlot={
         <ProjectWorkflowPanel businessId={businessId} projectId={project.id}
           execution={execution} tasks={projectTasks} approvals={approvals} agents={agents} />
@@ -356,6 +374,7 @@ function LiveProjectDetail({ businessId, projectId }: { businessId: string; proj
       ) : undefined}
     />
     <div className="mt-3">
+      <ProjectReadiness businessId={businessId} project={project} agents={agents} approvals={approvals} />
       <UsagePanel businessId={businessId} projectId={project.id} />
     </div>
     </>

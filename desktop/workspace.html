@@ -35,6 +35,11 @@
       </form>
       <p id="recoveryHelp" hidden>Open the project folder and compare the file with the proposed change in the task. Keep any file you cannot identify. Refresh the session to check recovery again. Retry only after confirming the previous write did not take effect.</p>
     </section>
+    <section id="initializeWorkspace" class="workspace" hidden>
+      <h2>Set up the managed workspace</h2>
+      <p>Fluxus creates a private folder for this project inside your Windows profile. Enable individual agent permissions below after registering Desktop.</p>
+      <button id="initializeManaged" type="button">Create managed folder</button>
+    </section>
     <section id="fileWorkspace" class="workspace" hidden>
       <div class="header">
         <h2 id="path">Files</h2>
@@ -42,7 +47,10 @@
       </div>
       <p>Business folder <span id="businessRoot" class="workspace-root"></span></p>
       <p>Project folder <span id="workspaceRoot" class="workspace-root" aria-label="Local project path"></span></p>
+      <button id="selectManaged" type="button">Select existing managed folder…</button>
+      <button id="openConversation" type="button">Open project conversation</button>
       <button id="openProjectFolder" type="button">Open project folder in Explorer</button>
+      <button id="importInput" type="button">Import a text input…</button>
       <button id="up" type="button">Parent folder</button>
       <button id="export" type="button">Export completed task results</button>
       <button id="exportInput" type="button">Save project goal</button>

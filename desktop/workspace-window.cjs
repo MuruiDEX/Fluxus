@@ -1,5 +1,5 @@
 const { BrowserWindow, dialog, ipcMain, shell } = require("electron");
-const { dirname, join } = require("node:path");
+const { basename, dirname, extname, join, relative: relativePath } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createWorkspaces, isWindowsUserProfile, MAX_BYTES, MAX_ENTRIES } = require("./workspaces.cjs");
 const { createLocalRuntime } = require("./local-runtime.cjs");
@@ -20,6 +20,7 @@ function workspaceMenu(main, origin, clientSession, profile) {
   const devices = deviceStore(profile, origin);
   let panel = null;
   let pending = false;
+  let requestedScope = null;
   async function api(route, options = {}) {
     const headers = { "X-Client-Contract": "1", Accept: "application/json", ...options.headers };
     const res = await clientSession.fetch(origin + "/api/v1" + route, {
@@ -33,6 +34,10 @@ function workspaceMenu(main, origin, clientSession, profile) {
     if (!res.ok) throw new Error("Sign in to the LIVE workspace and verify access to the project.");
     return res.json();
   }
+
+  const refreshExplorer = require("./explorer.cjs").installExplorer({
+    main, origin, profile, api, workspaces, devices, runtime,
+  });
 
   ipcMain.handle(CHANNEL, async (event, command) => {
     if (!panel || !isWorkspaceSender(event, panel.webContents) || pending) {
@@ -49,7 +54,8 @@ function workspaceMenu(main, origin, clientSession, profile) {
       const user = me.user?.id;
       if (!user || !Array.isArray(me.businesses)) throw new Error("Sign in to Fluxus LIVE.");
       if (command.action === "businesses") {
-        return { businesses: await Promise.all(me.businesses.filter(id => TOKEN.test(id)).slice(0, 100)
+        const selection = requestedScope && me.businesses.includes(requestedScope.business) ? requestedScope : null;
+        return { selection, businesses: await Promise.all(me.businesses.filter(id => TOKEN.test(id)).slice(0, 100)
           .map(async id => ({ id, name: (await api("/businesses/" + id)).name }))) };
       }
       const { business, project, relative = [] } = command;
@@ -103,6 +109,41 @@ function workspaceMenu(main, origin, clientSession, profile) {
         throw new Error("Project access denied.");
       }
       const identity = { origin, user, business, project };
+      if (command.action === "initialize" || command.action === "selectManaged") {
+        if (command.action === "selectManaged") {
+          const managed = await workspaces.locate(identity);
+          if (!managed) throw new Error("Create the managed folder for this project first.");
+          const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
+            title: "Select this project's managed folder",
+            defaultPath: managed,
+            properties: ["openDirectory"],
+          });
+          if (canceled) return { canceled: true };
+          if (filePaths.length !== 1 || relativePath(managed, filePaths[0]) !== ""
+            || await workspaces.locate(identity) !== managed) {
+            throw new Error("Only this project's existing managed folder is supported.");
+          }
+          const confirmed = await api("/auth/me");
+          if (confirmed.user?.id !== user || !confirmed.businesses?.includes(business)) {
+            throw new Error("Your workspace session changed. Select the project again.");
+          }
+          await api(route + "/" + project);
+        } else {
+          await workspaces.ensure(identity);
+        }
+        return {};
+      }
+      if (command.action === "openConversation") {
+        if (!await workspaces.locate(identity)) throw new Error("Initialize the managed folder first.");
+        const url = new URL(main.webContents.getURL());
+        if (url.pathname !== "/projects/new" || url.searchParams.get("project") !== project) {
+          await main.loadURL(origin + "/projects/new?" + new URLSearchParams({
+            project, workspaceBusiness: business,
+          }));
+        }
+        main.focus();
+        return {};
+      }
       if (["runtimeGrant", "runtimePermissions", "runtimePoll", "runtimeHistory"].includes(command.action)) {
         const local = await devices.read(user, business);
         if (!local) throw new Error("Register this desktop before changing project permissions.");
@@ -163,6 +204,7 @@ function workspaceMenu(main, origin, clientSession, profile) {
             response = { state: write && started ? "unknown" : "failed" };
           }
           await api(action + "/result", { method: "POST", headers, body: JSON.stringify(response) });
+          if (write && response.state === "succeeded") refreshExplorer(identity);
           return { operation: {
             id: job.id, capability: job.operation, state: response.state,
             path: Array.isArray(job.arguments.path) ? job.arguments.path.join("/") : "",
@@ -170,10 +212,12 @@ function workspaceMenu(main, origin, clientSession, profile) {
         }
         const previous = await runtime.permissions(scope);
         const permissions = { read: command.read === true, write: command.write === true };
+        if ((permissions.read || permissions.write) && !await workspaces.locate(identity)) {
+          throw new Error("Create the managed folder before granting agent access.");
+        }
         const disabled = { read: false, write: false };
         await runtime.setGrant(scope, disabled);
         if (permissions.read || permissions.write) {
-          await workspaces.ensure(scope);
           if (!previous.read && !previous.write) {
             // A new managed grant must never receive work from an older folder binding.
             await api(route, { method: "PUT", headers, body: JSON.stringify(disabled) });
@@ -181,9 +225,14 @@ function workspaceMenu(main, origin, clientSession, profile) {
         }
         await api(route, { method: "PUT", headers, body: JSON.stringify(permissions) });
         if (permissions.read || permissions.write) await runtime.setGrant(scope, permissions);
+        refreshExplorer(identity);
         return {};
       }
-      const root = await workspaces.ensure(identity);
+      const root = await workspaces.locate(identity);
+      if (!root) {
+        if (command.action === "list") return { uninitialized: true };
+        throw new Error("Initialize the managed folder first.");
+      }
       switch (command.action) {
         case "list": return {
           ...(await workspaces.list(root, relative)), usage: await workspaces.usage(root),
@@ -192,6 +241,27 @@ function workspaceMenu(main, origin, clientSession, profile) {
         case "openProjectFolder": {
           if (await shell.openPath(root)) throw new Error("Windows Explorer could not open the project folder.");
           return {};
+        }
+        case "importInput": {
+          const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
+            title: "Choose one project input (128 KiB or less)",
+            properties: ["openFile"],
+            filters: [{ name: "Text and data", extensions: ["txt", "md", "csv", "tsv", "json"] }],
+          });
+          if (canceled || !panel) return { canceled: true };
+          const source = filePaths[0];
+          const name = basename(source);
+          if (![".txt", ".md", ".csv", ".tsv", ".json"].includes(extname(name).toLowerCase())) {
+            throw new Error("Choose a TXT, Markdown, CSV, TSV or JSON input.");
+          }
+          const confirmed = await api("/auth/me");
+          if (confirmed.user?.id !== user || !confirmed.businesses?.includes(business)) {
+            throw new Error("Your workspace session changed. Select the project again.");
+          }
+          await api(route + "/" + project);
+          const contents = await workspaces.preview(dirname(source), [name]);
+          await workspaces.create(await workspaces.ensure(identity), ["inputs"], name, false, contents);
+          return { name, canceled: false };
         }
         case "preview": return workspaces.snapshot(root, relative);
         case "applyText": return workspaces.applyText(
@@ -274,8 +344,15 @@ function workspaceMenu(main, origin, clientSession, profile) {
   });
 
   main.on("closed", () => ipcMain.removeHandler(CHANNEL));
-  return () => {
-    if (panel) { panel.focus(); return; }
+  return (scope = null) => {
+    if (pending) return false;
+    if (scope) requestedScope = scope;
+    if (panel) {
+      if (scope) panel.webContents.send("fluxus:workspace-scope");
+      panel.show();
+      panel.focus();
+      return true;
+    }
     panel = new BrowserWindow({
       parent: main, title: "Project workspace", width: 880, height: 680, autoHideMenuBar: true,
       webPreferences: {
@@ -290,8 +367,9 @@ function workspaceMenu(main, origin, clientSession, profile) {
     contents.on("will-redirect", event => event.preventDefault());
     contents.on("will-attach-webview", event => event.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
-    panel.on("closed", () => { panel = null; });
+    panel.on("closed", () => { panel = null; requestedScope = null; });
     void panel.loadFile(PAGE).catch(() => panel?.close());
+    return true;
   };
 }
 

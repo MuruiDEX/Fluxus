@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.persistence.enums import BrainSourceType, TaskStatus
+from app.persistence.enums import BrainSourceType, ProjectStatus, TaskStatus
 from app.persistence.exceptions import (
     AgentDisabledError,
     DanglingReferenceError,
@@ -37,6 +37,7 @@ from app.persistence.models.task import Task, TaskDependency
 from app.persistence.models.user import User
 from app.persistence.repositories.base import (
     BaseRepository,
+    charge_text,
     clamp_progress,
     quantize_ai_budget,
     quantize_money,
@@ -925,7 +926,7 @@ class BrainRepository(BaseRepository[BrainEntry]):
         limit: int = 200,
         offset: int = 0,
     ) -> list[BrainEntry]:
-        """Entries of one business, stable id order; optional category/origin/project/query filters."""
+        """List matching entries for one business in stable ID order."""
         stmt = select(BrainEntry).where(BrainEntry.business_id == business_id)
         stmt = self._filtered(
             stmt, category=category, source_type=source_type, project_id=project_id, q=q
@@ -977,10 +978,31 @@ class BriefRepository(BaseRepository[Brief]):
     ) -> Brief | None:
         from sqlalchemy import select
 
-        rows = await session.scalars(
-            select(Brief).where(Brief.business_id == business_id, Brief.project_id == project_id)
+        return await session.scalar(
+            select(Brief)
+            .where(
+                Brief.business_id == business_id,
+                Brief.project_id == project_id,
+                Brief.status.in_(("planned", "running", "completed")),
+            )
+            .order_by(Brief.cycle.desc().nulls_last(), Brief.created_at.desc(), Brief.id.desc())
+            .limit(1)
         )
-        return rows.one_or_none()
+
+    async def completed_for_project(
+        self, session: AsyncSession, business_id: str, project_id: str
+    ) -> list[Brief]:
+        rows = await session.scalars(
+            select(Brief)
+            .where(
+                Brief.business_id == business_id,
+                Brief.project_id == project_id,
+                Brief.status == "completed",
+            )
+            .order_by(Brief.cycle.desc().nulls_last(), Brief.id.desc())
+            .limit(21)
+        )
+        return list(rows)
 
     async def create(self, session: AsyncSession, business_id: str, data: dict[str, Any]) -> Brief:
         payload = dict(data)
@@ -1038,6 +1060,8 @@ class BriefRepository(BaseRepository[Brief]):
         brief_id: str,
         *,
         project_id: str,
+        cycle: int | None = None,
+        cycle_task_ids: list[str] | None = None,
     ) -> bool:
         """Atomic plan commit: single conditional UPDATE from brief_ready only.
 
@@ -1061,6 +1085,8 @@ class BriefRepository(BaseRepository[Brief]):
             # Explicit updated_at: bulk UPDATE does not fire column onupdate.
             .values(
                 project_id=project_id,
+                cycle=cycle,
+                cycle_task_ids=cycle_task_ids,
                 status=BriefStatus.PLANNED.value,
                 updated_at=func.now(),
             )
@@ -1126,7 +1152,13 @@ class PlanningRepository:
     """
 
     async def create_plan_graph(
-        self, session: AsyncSession, business_id: str, plan: dict[str, Any]
+        self,
+        session: AsyncSession,
+        business_id: str,
+        plan: dict[str, Any],
+        *,
+        project: Project | None = None,
+        prior_results: dict[str, list[str]] | None = None,
     ) -> tuple[Project, list[Task], list[Approval]]:
         raw_project = plan["project"]
         plan_tasks = plan["tasks"]
@@ -1146,7 +1178,12 @@ class PlanningRepository:
         for money_key in ("budget", "ai_budget"):
             if money_key in raw_project:
                 project_payload[money_key] = raw_project[money_key]
-        project = await projects.create(session, business_id, project_payload)
+        if project is None:
+            project = await projects.create(session, business_id, project_payload)
+        else:
+            project.goal = project_payload["goal"]
+            project.status = ProjectStatus.PLANNING.value
+            project.team_ids = list(dict.fromkeys([*project.team_ids, *owners]))
 
         tasks_repo = TaskRepository()
         made: list[Task] = []
@@ -1156,6 +1193,7 @@ class PlanningRepository:
                 "project_id": project.id,
                 "title": item["title"],
                 "summary": item.get("summary", ""),
+                "acceptance": item.get("acceptance"),
                 "eta_minutes": item.get("eta_minutes", 0),
                 "gate_at": item.get("gate_at", 100),
                 "owner_agent_id": item["owner_agent_id"],
@@ -1188,8 +1226,10 @@ class PlanningRepository:
 
         for item in plan_tasks:
             task = by_key[item["key"]]
-            for dep_key in item.get("depends_on", []):
-                session.add(TaskDependency(task_id=task.id, depends_on_id=by_key[dep_key].id))
+            dependencies = [by_key[key].id for key in item.get("depends_on", [])]
+            dependencies.extend((prior_results or {}).get(task.owner_agent_id, []))
+            for dependency in dependencies:
+                session.add(TaskDependency(task_id=task.id, depends_on_id=dependency))
         await session.flush()
         return project, made, made_approvals
 
@@ -1278,7 +1318,6 @@ class FinalizationRepository:
                     },
                 )
             )
-        completed = sum(1 for t in tasks if t.status == "completed")
         # Snapshot semantics (Stage 16.1): the metering layer settles the
         # finalize call, when used, BEFORE this transaction, so `ai_spent`
         # includes it. Estimated cost is tracked separately.
@@ -1291,8 +1330,8 @@ class FinalizationRepository:
         costs = {
             "budget": str(project.budget),
             "ai_budget": str(project.ai_budget),
-            "ai_spent": str(project.ai_spent),
-            "ai_estimated": str(ai_estimated),
+            "ai_spent": charge_text(project.ai_spent),
+            "ai_estimated": charge_text(ai_estimated),
             "note": (
                 "Confirmed AI spend from the usage ledger (task-linked plus "
                 "project-scoped Team Lead calls). "
@@ -1312,6 +1351,11 @@ class FinalizationRepository:
         won = await briefs.mark_completed(session, business_id, brief_id, final_report=envelope)
         if not won:
             return None
+        project.status = ProjectStatus.COMPLETED.value
+        reported = [task for task in tasks if (
+            brief.cycle_task_ids is None or task.id in brief.cycle_task_ids
+        )]
+        completed = sum(1 for task in reported if task.status == "completed")
         event = await ActivityRepository().append(
             session,
             business_id,
@@ -1320,7 +1364,7 @@ class FinalizationRepository:
                 "agent_name": "Team Lead",
                 "kind": "result",
                 "text": (
-                    f"Brief {brief_id} finalized: {completed} of {len(tasks)} "
+                    f"Brief {brief_id} finalized: {completed} of {len(reported)} "
                     f"tasks completed, {len(brains)} learnings saved."
                 ),
             },

@@ -45,7 +45,7 @@ export default function LoginPage() {
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-cyan-500 text-white">
               <Cpu className="h-4 w-4" />
             </span>
-            <span className="text-[15px] font-bold">MUSE SPARK</span>
+            <span className="text-[15px] font-bold tracking-wide">FLUXUS</span>
           </div>
           <h1 className="mt-3 text-[18px] font-bold">Demo mode</h1>
           <p className="mt-0.5 text-[13px] text-ink-500 dark:text-slate-400">
@@ -67,7 +67,7 @@ export default function LoginPage() {
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-cyan-500 text-white">
             <Cpu className="h-4 w-4" />
           </span>
-          <span className="text-[15px] font-bold">MUSE SPARK</span>
+          <span className="text-[15px] font-bold tracking-wide">FLUXUS</span>
         </div>
         <h1 className="mt-3 text-[18px] font-bold">Log in</h1>
         <p className="mt-0.5 text-[13px] text-ink-500 dark:text-slate-400">

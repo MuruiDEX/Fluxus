@@ -1,5 +1,6 @@
 "use client";
 
+import { formatUsageCost as money } from "@/lib/live/mappers";
 import { useEffect } from "react";
 import { Card } from "@/components/system/ui";
 import { useLiveUsage } from "@/lib/store/live";
@@ -9,10 +10,6 @@ import { useLiveUsage } from "@/lib/store/live";
  * summary. Unknown cost renders as "—", never as $0.00: an unpriced call is
  * honestly unpriced, not free. Rendered only in LIVE branches.
  */
-function money(n: number): string {
-  return `$${n.toFixed(2)}`;
-}
-
 function costCell(cost: number | null): string {
   return cost == null ? "—" : money(cost);
 }
@@ -23,6 +20,7 @@ const KIND_LABELS: Record<string, string> = {
   brief_summary: "Brief summary",
   plan_generation: "Plan generation",
   brief_finalize: "Brief finalize",
+  conversation: "Conversation",
   "": "Legacy (untagged)",
 };
 
@@ -83,10 +81,10 @@ export function UsagePanel({
               key={kind}
               className="rounded-full bg-mist-100 px-2 py-1 text-[11px] text-ink-600 dark:bg-white/5 dark:text-slate-300"
             >
-              {kindLabel(kind)}: <b className="tabular-nums">${item.confirmedCost.toFixed(2)}</b>
+              {kindLabel(kind)}: <b className="tabular-nums">{money(item.confirmedCost)}</b>
               {item.estimatedCost > 0 && (
                 <span className="text-amber-700 dark:text-amber-300">
-                  {" "}+ ${item.estimatedCost.toFixed(2)} est
+                  {" "}+ {money(item.estimatedCost)} est
                 </span>
               )}
               {item.unknownCount > 0 && (

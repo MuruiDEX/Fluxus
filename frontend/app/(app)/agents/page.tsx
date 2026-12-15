@@ -1,5 +1,7 @@
 "use client";
 
+import { AgentProfileForm } from "@/components/system/AgentProfileForm";
+
 import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Bot, Sparkles } from "lucide-react";
@@ -160,8 +162,9 @@ function LiveAgentsView({ businessId }: { businessId: string }) {
         <PageHeader title="Agents" sub="Server team for your business." badge={<LiveBadge />} />
         <EmptyState
           title="No agents in this business yet"
-          body="Hire a specialist from the marketplace to start building the team."
+          body="Create an agent or hire a specialist from the marketplace."
         />
+        <AgentProfileForm key={businessId} businessId={businessId} />
       </>
     );
   }
@@ -173,6 +176,7 @@ function LiveAgentsView({ businessId }: { businessId: string }) {
         sub={`${total} AI employees on your team. Each has permissions, tools and a performance record.`}
         badge={<LiveBadge />}
       />
+      <AgentProfileForm key={businessId} businessId={businessId} />
       <AgentGrid
         agents={agents}
         live

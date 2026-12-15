@@ -124,7 +124,15 @@ async def serve(
         log.info("worker stopped")
 
 
-async def _main(settings: Settings) -> None:
+async def _watch_stop_file(path: Path, stopping: asyncio.Event) -> None:
+    while not stopping.is_set():
+        if path.is_file():
+            stopping.set()
+            return
+        await _sleep_until_stopped(stopping, 0.5)
+
+
+async def _main(settings: Settings, *, stop_file: Path | None, heartbeat_file: Path | None) -> None:
     if not settings.database_url or not settings.database_url.startswith(
         ("postgresql://", "postgresql+asyncpg://")
     ):
@@ -143,23 +151,29 @@ async def _main(settings: Settings) -> None:
     def request_stop(_signum, _frame) -> None:
         loop.call_soon_threadsafe(stopping.set)
 
-    signals = (signal.SIGINT, signal.SIGTERM)
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if sys.platform == "win32":
+        signals.append(signal.SIGBREAK)
     previous = {sig: signal.signal(sig, request_stop) for sig in signals}
+    watcher = asyncio.create_task(_watch_stop_file(stop_file, stopping)) if stop_file else None
     try:
         log.info("worker starting", extra={"context": {"version": settings.version}})
         await serve(
             session_factory(engine),
             settings,
             stopping,
-            heartbeat_file=HEARTBEAT_FILE if sys.platform != "win32" else None,
+            heartbeat_file=heartbeat_file,
         )
     finally:
+        stopping.set()
+        if watcher is not None:
+            await watcher
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         await engine.dispose()
 
 
-def main() -> None:
+def main(*, stop_file: Path | None = None, heartbeat_file: Path | None = None) -> None:
     if sys.argv[1:] == ["--healthcheck"]:
         try:
             healthy = time.time() - HEARTBEAT_FILE.stat().st_mtime < 75
@@ -170,7 +184,14 @@ def main() -> None:
     try:
         settings = get_settings()
         configure_logging(settings.log_level)
-        asyncio.run(_main(settings))
+        asyncio.run(
+            _main(
+                settings,
+                stop_file=stop_file,
+                heartbeat_file=heartbeat_file
+                or (HEARTBEAT_FILE if sys.platform != "win32" else None),
+            )
+        )
     except Exception as exc:
         log.error("worker could not start", extra={"context": {"error_type": type(exc).__name__}})
         raise SystemExit(1) from None

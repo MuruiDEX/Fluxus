@@ -32,6 +32,9 @@ from tests.factories import (
     spend_of_project,
 )
 from tests.factories import (
+    agents as agents_repo,
+)
+from tests.factories import (
     approvals as approvals_repo,
 )
 from tests.factories import (
@@ -80,6 +83,79 @@ async def test_success_end_to_end(session: AsyncSession) -> None:
     assert envelope["output"] == {"summary": "Researched 12 rivals.", "findings": ["a", "b"]}
     assert envelope["usage"]["total_tokens"] == 15
     assert await spend_of_project(session, BIZ, "proj_1") == Decimal("0")
+
+
+def test_objective_artifact_checks() -> None:
+    from app.execution.prompts import validate_output
+
+    rules = {"max_chars": 100, "required": ["Партнёрства"], "total_usd": 480}
+    assert validate_output("Партнёрства | 200 USD\nПоиск | 280 USD", rules) is None
+    assert validate_output("Партнёрства | 200 USD\nПоиск | 260 USD", rules)
+    assert validate_output("Поиск | 480 USD", rules)
+    original = "Ads (200 USD), search (180 USD), outreach (80 USD). Budget 480 USD."
+    assert "460" in validate_output(original, {"total_usd": 480})
+    assert "No allocation" in validate_output("Budget 480 USD", {"total_usd": 480})
+    assert validate_output("abc", {"max_chars": 2})
+    assert validate_output('{"name":""}', {"fields": ["name"]})
+    assert validate_output('{"name":"ok"}', {"fields": ["name"]}) is None
+
+
+async def test_sourceless_review_refuses_before_spend(session: AsyncSession) -> None:
+    await make_world(session)
+    await make_task(session, status="not_started", progress=0)
+    await tasks_repo.update(session, BIZ, "t_1", {"acceptance": {"review": True}})
+    provider = MockProvider(texts=['{"summary":"ok","findings":["ok"]}'])
+    result = await _execute(session, provider, _req())
+    assert result.outcome == "refused" and result.error_code == "validation_failed"
+    assert not provider.calls
+
+
+async def test_review_cannot_echo_summary(session: AsyncSession) -> None:
+    await make_world(session)
+    agent = await agents_repo.get(session, BIZ, "ag_1")
+    agent.tools = ["task.result"]
+    await make_task(session, "source", status="completed", summary="Prior output")
+    await make_task(session, status="not_started", progress=0, depends_on=["source"])
+    await tasks_repo.update(session, BIZ, "t_1", {"acceptance": {"review": True}})
+    provider = MockProvider(texts=[
+        json.dumps({"summary": "Read", "tool_requests": [
+            {"capability": "task.result", "arguments": {"task_id": "source"}}
+        ]}),
+        '{"summary":"ok","findings":["ok"]}',
+    ])
+    result = await _execute(session, provider, _req())
+    assert len(provider.calls) == 2
+    assert "Prior output" in provider.calls[-1].messages[-1].content
+    assert result.outcome == "failed" and result.error_code == "validation_failed"
+
+
+async def test_missing_deliverable_blocks_completion(session: AsyncSession) -> None:
+    await make_world(session)
+    await make_task(session, status="not_started", progress=0)
+    await tasks_repo.update(session, BIZ, "t_1", {"summary": "Создать outputs/strategy.md"})
+    provider = MockProvider(texts=['{"summary":"File successfully saved"}'])
+    result = await _execute(session, provider, _req())
+    assert result.outcome == "failed"
+    assert result.error_code == "missing_deliverable"
+    task = await tasks_repo.get(session, BIZ, "t_1")
+    assert task.status == "failed" and task.progress < 100
+    assert task.summary == "Создать outputs/strategy.md"
+
+
+async def test_review_handoff_preserves_summary_and_gate_scope(session: AsyncSession) -> None:
+    await make_world(session)
+    await make_task(session, status="not_started", progress=0)
+    await make_approval(session, status="approved", gates_task_id="t_1")
+    await tasks_repo.update(session, BIZ, "t_1", {"approval_gate_id": "ap_1"})
+    summary = "Analysis " * 76 + "Stop after three weeks."
+    provider = MockProvider(texts=[json.dumps({"summary": summary})])
+    result = await _execute(session, provider, _req())
+    assert result.outcome == "completed"
+    task = await tasks_repo.get(session, BIZ, "t_1")
+    assert task.summary == summary
+    prompt = provider.calls[0].messages[-1].content
+    assert "Task gate approved" in prompt and "separate" in prompt
+    assert len((await _result_event(session))["summary"]) <= 500
 
 
 async def test_invalid_structured_output_fails_without_persisting_result(

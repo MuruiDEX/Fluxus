@@ -210,7 +210,7 @@ async def test_second_generation_can_recover(
     assert await _briefs.count(session, BIZ) == 1
 
 
-async def test_provider_error_500_without_row(
+async def test_provider_error_502_without_row(
     session: AsyncSession, api_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     headers = await _authed(session, api_client)
@@ -218,11 +218,12 @@ async def test_provider_error_500_without_row(
 
     res = await api_client.post(_brief_url(), json={"goal": "Grow fast"}, headers=headers)
 
-    assert res.status_code == 500, res.text
+    assert res.status_code == 502, res.text
+    assert res.json()["error"]["message"] == "The AI provider did not complete the request."
     assert await _briefs.count(session, BIZ) == 0
 
 
-async def test_unconfigured_provider_500_without_secrets(
+async def test_unconfigured_provider_503_without_secrets(
     session: AsyncSession, api_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     headers = await _authed(session, api_client)
@@ -233,7 +234,8 @@ async def test_unconfigured_provider_500_without_secrets(
     monkeypatch.setattr("app.api.v1.briefs.create_provider", boom)
     res = await api_client.post(_brief_url(), json={"goal": "Grow fast"}, headers=headers)
 
-    assert res.status_code == 500, res.text
+    assert res.status_code == 503, res.text
+    assert res.json()["error"]["code"] == "provider_not_configured"
     assert "APP_LLM_API_KEY" not in res.text
     assert await _briefs.count(session, BIZ) == 0
 
@@ -575,7 +577,8 @@ async def test_submit_answers_provider_error(
     res = await api_client.post(
         f"{_brief_url()}/{brief_id}/answers", json={"answers": ANSWERS}, headers=headers
     )
-    assert res.status_code == 500, res.text
+    assert res.status_code == 502, res.text
+    assert res.json()["error"]["message"] == "The AI provider did not complete the request."
     row = await _briefs.get(session, BIZ, brief_id)
     assert row is not None and row.status == "questions_ready" and list(row.answers) == []
 

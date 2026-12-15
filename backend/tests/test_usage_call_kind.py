@@ -49,6 +49,7 @@ def test_call_kind_literals_are_exactly_the_billable_paths() -> None:
         "brief_summary",
         "plan_generation",
         "brief_finalize",
+        "conversation",
     }
 
 

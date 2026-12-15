@@ -45,6 +45,7 @@ class ProviderPatch(BaseModel):
 
     enabled: bool | None = None
     model: str | None = Field(default=None, min_length=1, max_length=200)
+    apiKey: SecretStr | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class TariffView(BaseModel):
@@ -106,6 +107,16 @@ def _cipher(request: Request) -> CredentialCipher:
     return CredentialCipher(_settings(request).provider_encryption_key.get_secret_value())
 
 
+def _encrypt_key(request: Request, value: SecretStr) -> str:
+    key = value.get_secret_value().strip()
+    if not key or any(not 33 <= ord(char) <= 126 for char in key):
+        raise HTTPException(status_code=422, detail="Enter a valid API key.")
+    try:
+        return _cipher(request).encrypt(key)
+    except IntegrationCredentialsUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 async def _connection(session, business_id: str, provider_id: str, *, write: bool = False):
     stmt = select(ProviderConnection).where(
         ProviderConnection.business_id == business_id,
@@ -137,17 +148,11 @@ async def create_provider_connection(
     body: ProviderCreate,
     owner: Owner,
 ) -> ProviderView:
-    key = body.apiKey.get_secret_value().strip()
-    if not key or any(not 33 <= ord(char) <= 126 for char in key):
-        raise HTTPException(status_code=422, detail="Enter a valid API key.")
     try:
         origin = connection_origin(_settings(request), body.kind, body.baseUrl)
     except LlmConfigurationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    try:
-        encrypted = _cipher(request).encrypt(key)
-    except IntegrationCredentialsUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    encrypted = _encrypt_key(request, body.apiKey)
     async with _factory(request)() as session, session.begin():
         row = ProviderConnection(
             id=new_id(),
@@ -259,6 +264,8 @@ async def update_provider_connection(
             row.enabled = body.enabled
         if body.model is not None:
             row.model = body.model
+        if body.apiKey is not None:
+            row.encrypted_key = _encrypt_key(request, body.apiKey)
         return _view(row)
 
 

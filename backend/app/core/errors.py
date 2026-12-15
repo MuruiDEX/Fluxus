@@ -77,6 +77,7 @@ async def validation_exception_handler(
                 if request.url.path.startswith("/api/v1/auth/")
                 or "/providers" in request.url.path
                 or "/runtime/devices" in request.url.path
+                or "/conversation" in request.url.path
                 else error
                 for error in exc.errors()
             ]),

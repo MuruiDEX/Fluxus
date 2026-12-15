@@ -418,6 +418,32 @@ async def test_worker_rechecks_revoked_grants_before_tool_side_effect(
         assert await db.scalar(select(func.count()).select_from(Approval)) == 0
 
 
+@pytest.mark.parametrize(
+    ("criteria", "code"),
+    [
+        ({"artifact": "outputs/strategy.md"}, "missing_deliverable"),
+        ({"max_chars": 3}, "validation_failed"),
+    ],
+)
+async def test_worker_rejects_unverified_result(session, api_client, test_engine, criteria, code):
+    headers = await _seed(session, api_client)
+    await session.execute(
+        update(Task).where(Task.business_id == BIZ, Task.id == "t_1").values(acceptance=criteria)
+    )
+    await session.commit()
+    await _start(api_client, headers)
+    factory = session_factory(test_engine)
+    provider = _provider()
+    assert await _tick(factory, provider)
+    run = await _read(factory)
+    assert run.state == "needs_attention" and run.reason_code == "task_failed"
+    async with factory() as db:
+        hold = await db.scalar(select(BudgetReservation).filter_by(business_id=BIZ, task_id="t_1"))
+        assert hold.failure_code == code and hold.attempt_end == "failed"
+    assert not await _tick(factory, provider)
+    assert len(provider.calls) == 1
+
+
 @pytest.mark.parametrize("kind", ["budget", "failed", "ambiguous"])
 async def test_worker_parks_without_replaying_failed_attempts(
     session,

@@ -28,15 +28,26 @@ Multi-tenant AI business workspace: FastAPI + SQLAlchemy + PostgreSQL backend, N
 - `backend/alembic/versions` — migrations; never edit an applied revision.
 - `frontend/app`, `frontend/components`, `frontend/lib`.
 
-## Skills
+## Mandatory skill workflow
 
-- Backend/API change: `fluxus-backend` + `fluxus-testing`.
-- Schema, query, or index: `fluxus-database`.
-- Capability, approval, or execution: `fluxus-agent-architecture`.
-- Fluxus UI: `fluxus-design`; use `frontend-design`/`emil-design-eng` only for general polish.
-- TypeScript types or type errors: `typescript-strict`.
-- Security-sensitive change: `security-and-hardening`.
-- Any bug: `systematic-debugging`. Before done: `verification-before-completion`.
+Before each task, read applicable AGENTS.md files and discover global, plugin and repository skills by description. Read project memory once per session. Load and follow the matching SKILL.md instructions before work. Start with one primary skill and add only distinct relevant workflows. Reuse unchanged instructions within the session. If unavailable, report the gap and use the closest supported workflow.
+
+| Task | Required when available |
+| --- | --- |
+| Architecture or dependency impact | Use Graphify when connected, architecture guidance and `context-engineering`. Otherwise trace targeted references locally. |
+| Bugs | `systematic-debugging` and `test-driven-development`. Reproduce and add a failing regression before fixing the cause. |
+| Backend/API | `fluxus-backend`, `fluxus-agent-architecture`, `fluxus-testing` |
+| Schema, queries or indexes | `fluxus-database`, `security-and-hardening` |
+| Security-sensitive work | `security-and-hardening` |
+| Capabilities, approvals, execution or AI agents | `fluxus-agent-architecture`, plus `prompt-engineering` for AI agents |
+| Frontend and UX | `fluxus-design`, `frontend-design` for polish, `product-acceptance` for UX. Keep `emil-design-eng` for general polish only. |
+| TypeScript types or type errors | `typescript-strict` |
+| Performance | `efficient-coding`, `token-efficiency` |
+| Refactoring | `code-simplification`, `ponytail` |
+| Testing or behavior changes | `fluxus-testing`, `test-driven-development` |
+| Final verification | `verification-before-completion`, `product-acceptance` |
+
+Use the simplest reliable change, targeted context and RTK or filtered output. Avoid redundant scans, model calls and subagents. Preserve durable decisions and verified checkpoints without secrets. Never weaken checks. Finish with the skills actually applied, their effect, fresh verification evidence and remaining limitations.
 
 ## Working rules
 

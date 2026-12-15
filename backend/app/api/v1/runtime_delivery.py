@@ -25,6 +25,7 @@ from app.capabilities.runtime import (
 from app.integrations.crypto import cipher_for
 from app.persistence.models.agent import Agent
 from app.persistence.models.project import Project
+from app.persistence.models.runtime_device import RuntimeDevice
 from app.persistence.models.runtime_operation import RuntimeBinding, RuntimeOperation
 from app.persistence.models.task import Task
 
@@ -57,10 +58,66 @@ class Delivery(BaseModel):
 
 class OperationHistory(BaseModel):
     id: str
+    startedAt: datetime | None = None
+    startedBy: str | None = None
     taskId: str
     generation: int
     capability: str
     state: str
+
+
+class ProjectRuntimeStatus(BaseModel):
+    lastSeenAt: datetime
+    read: bool
+    write: bool
+    pendingLocalApprovals: int
+    recoveryRequired: int
+
+
+@router.get("/project-status/{project_id}", response_model=ProjectRuntimeStatus | None)
+async def project_runtime_status(
+    business_id: str, project_id: str, request: Request, member: Member
+):
+    async with _factory(request)() as db:
+        await _require_project(db, business_id, project_id)
+        registered = (
+            await db.execute(
+                select(RuntimeBinding, RuntimeDevice)
+                .join(RuntimeDevice, RuntimeDevice.id == RuntimeBinding.device_id)
+                .where(
+                    RuntimeBinding.business_id == business_id,
+                    RuntimeBinding.project_id == project_id,
+                    RuntimeDevice.business_id == business_id,
+                    RuntimeDevice.user_id == member.user_id,
+                    RuntimeDevice.revoked_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if registered is None:
+            return None
+        binding, device = registered
+        now = datetime.now(UTC)
+        states = dict((await db.execute(
+            select(RuntimeOperation.status, func.count())
+            .where(
+                RuntimeOperation.business_id == business_id,
+                RuntimeOperation.project_id == project_id,
+                RuntimeOperation.authorizer_id == member.user_id,
+                RuntimeOperation.device_id == device.id,
+                (RuntimeOperation.status == "unknown")
+                | ((RuntimeOperation.status == "running") & (RuntimeOperation.expires_at <= now))
+                | (
+                    (RuntimeOperation.status == "awaiting_approval")
+                    & (RuntimeOperation.expires_at > now)
+                ),
+            )
+            .group_by(RuntimeOperation.status)
+        )).all())
+        return ProjectRuntimeStatus(
+            lastSeenAt=device.last_seen_at, read=binding.read_allowed, write=binding.write_allowed,
+            pendingLocalApprovals=states.get("awaiting_approval", 0),
+            recoveryRequired=states.get("unknown", 0) + states.get("running", 0),
+        )
 
 
 @router.get("/{device_id}/projects/{project_id}/operations")
@@ -84,6 +141,8 @@ async def runtime_history(
         return [
             OperationHistory(
                 id=row.id,
+                startedAt=row.started_at,
+                startedBy=row.started_by,
                 taskId=row.task_id,
                 generation=row.generation,
                 capability=row.capability,
@@ -315,6 +374,9 @@ async def start_runtime_operation(
         )
         if item.status not in {"delivered", "awaiting_approval"} or not await _current(db, item):
             raise HTTPException(409, "The workspace operation is no longer startable.")
+        # Authenticated device start, not proof of who physically clicked the dialog.
+        item.started_by = member.user_id
+        item.started_at = datetime.now(UTC)
         item.status = "running"
         item.updated_at = datetime.now(UTC)
     return {"state": "running"}

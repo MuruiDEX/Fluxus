@@ -30,7 +30,7 @@ CHAT_FRAMING_TOKENS_PER_MESSAGE = 8
 
 
 def _q(value: Decimal) -> Decimal:
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+    return value.quantize(Decimal("0.000000000001"), rounding=ROUND_HALF_UP)
 
 
 def _ceil(value: Decimal) -> Decimal:

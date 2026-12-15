@@ -10,6 +10,13 @@
 import { parseMoney, type ApiActivityEvent, type ApiAgent, type ApiApproval, type ApiBrainEntry, type ApiBusiness, type ApiMarketplaceEntry, type ApiPack, type ApiPackPreview, type ApiProject, type ApiTask, type ApiUsagePage, type ApiUsageRecord } from "@/lib/api";
 import type { ActivityEvent, Agent, Approval, BrainEntry, Business, MarketplaceAgent, Pack, PackPreview, Project, Task, UsageRecord, UsageView } from "@/lib/domain/types";
 
+// Display only. Budget comparisons and settlement use server-side decimals.
+const usageCurrency = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", useGrouping: false,
+  minimumFractionDigits: 2, maximumFractionDigits: 12,
+});
+export const formatUsageCost = (value: number) => usageCurrency.format(value);
+
 export function toDomainBusiness(b: ApiBusiness): Business {
   return {
     id: b.id,
@@ -43,6 +50,7 @@ export function toDomainProject(p: ApiProject): Project {
     goal: p.goal,
     status: p.status,
     progress: p.progress,
+    archived: p.archived ?? false,
     budget: parseMoney(p.budget),
     aiBudget: parseMoney(p.aiBudget),
     aiSpent: parseMoney(p.aiSpent),

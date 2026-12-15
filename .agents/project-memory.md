@@ -1,0 +1,1 @@
+Demo 0.2 architecture and legacy map in docs/demo-02-independent-audit.md. LIVE uses ConversationPanel via LiveIntakeView. Never run pytest against the Desktop fixture. Check the existing services with .\deploy\local-live-fixture.ps1 status from the host profile.

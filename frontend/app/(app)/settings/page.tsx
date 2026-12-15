@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
   Bell,
+  Building2,
   Fingerprint,
   Globe,
   Info,
@@ -32,7 +33,7 @@ import { runtimeMode } from "@/lib/runtime-config";
 import { Avatar, Badge } from "@/components/system/badges";
 import { Button, ChoiceChip } from "@/components/system/controls";
 import { Card, DemoBadge, LiveBadge, PageHeader } from "@/components/system/ui";
-import { AccountNameForm, BusinessCreateForm, OtherSessionsAction } from "@/components/system/AccountActions";
+import { AccountNameForm, BusinessCreateForm, BusinessProfileEditor, OtherSessionsAction } from "@/components/system/AccountActions";
 import { ModelProviders } from "@/components/system/ModelProviders";
 import { WriteModal } from "@/components/system/WriteModal";
 
@@ -61,6 +62,7 @@ interface AccountSection {
 const sections: AccountSection[] = [
   { id: "profile", label: "Profile", icon: User },
   { id: "account", label: "Account", icon: Fingerprint },
+  { id: "businesses", label: "Businesses", icon: Building2 },
   { id: "preferences", label: "Preferences", icon: Globe },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "models", label: "Models & Providers", icon: Plug },
@@ -335,7 +337,7 @@ export default function AccountPage() {
     : "No workspace selected";
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-3 sm:gap-4">
       <PageHeader
         title="Account"
         sub="Your profile, workspace access, appearance and session security."
@@ -373,10 +375,10 @@ export default function AccountPage() {
         </div>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-[196px_minmax(0,1fr)] lg:items-start lg:gap-5">
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[176px_minmax(0,1fr)] lg:items-start lg:gap-5">
         <nav
           aria-label="Account sections"
-          className="sticky top-0 z-10 -mx-4 min-w-0 border-b border-line/70 bg-surface/85 px-4 py-2 backdrop-blur-xl sm:-mx-5 sm:px-5 lg:static lg:mx-0 lg:rounded-card lg:border lg:border-line lg:bg-surface/70 lg:p-2 lg:shadow-card"
+          className="sticky top-0 z-10 min-w-0 rounded-control border border-line/70 bg-surface/95 p-2 backdrop-blur-xl lg:top-4 lg:rounded-card lg:shadow-card"
         >
           <ul className="flex gap-1 overflow-x-auto lg:flex-col lg:gap-0.5 lg:overflow-visible">
             {sections.map((section) => {
@@ -433,9 +435,6 @@ export default function AccountPage() {
               value={<span className="break-all font-mono text-label">{account.id}</span>}
               hint="Share this with a workspace operator if you need support."
             />
-            <DetailRow label="Workspaces" value={workspaceSummary(businesses.length)} />
-            <DetailRow label="Current workspace" value={currentWorkspace} />
-            <BusinessCreateForm />
             <ActionRow
               title="Sign out"
               detail="Revokes this session on the server and clears the session cookie in this browser."
@@ -452,6 +451,13 @@ export default function AccountPage() {
                 no self-serve deletion, and no control is shown that could not complete it.
               </p>
             </div>
+          </Section>
+
+          <Section id="businesses" title="Businesses" description="Manage the businesses available in this session." icon={Building2}>
+            <DetailRow label="Workspaces" value={workspaceSummary(businesses.length)} />
+            <DetailRow label="Current workspace" value={currentWorkspace} />
+            {currentBusinessId && <BusinessProfileEditor key={currentBusinessId} businessId={currentBusinessId} />}
+            <BusinessCreateForm />
           </Section>
 
           <Section

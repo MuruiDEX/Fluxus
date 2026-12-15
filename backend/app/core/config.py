@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     # `None` disables the cap entirely: no conservative bound exists, so
     # budgeted projects fail closed with `budget_unpriced` (Stage 18 S1).
     team_lead_max_tokens: int | None = 2048
+    # Only the second summary attempt after a proven length stop. An explicit
+    # Team Lead cap takes precedence unless the operator also sets this limit.
+    structured_retry_max_tokens: int = Field(default=4096, ge=1, le=4096)
+    summary_retry_max_tokens: int = Field(default=4096, ge=1, le=4096)
 
     # --- Usage accounting & budget enforcement (Stage 16). ---
     # Operator-supplied tariff catalog (JSON array). Empty = no verified prices,

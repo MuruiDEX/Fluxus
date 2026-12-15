@@ -8,7 +8,7 @@ later phases never need a constraint migration for new states.
 envelope once the brief completes; NULL until then.
 """
 
-from sqlalchemy import JSON, ForeignKey, String, Text
+from sqlalchemy import JSON, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.base import ID_LEN, Base, BusinessScopedMixin, IdMixin, TimestampMixin
@@ -17,7 +17,10 @@ from app.persistence.enums import BriefStatus, literal_check
 
 class Brief(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     __tablename__ = "briefs"
-    __table_args__ = (literal_check("status", BriefStatus, "ck_briefs_status"),)
+    __table_args__ = (
+        literal_check("status", BriefStatus, "ck_briefs_status"),
+        Index("uq_brief_project_cycle", "business_id", "project_id", "cycle", unique=True),
+    )
 
     business_id: Mapped[str] = mapped_column(
         String(ID_LEN), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
@@ -30,4 +33,9 @@ class Brief(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     answers: Mapped[list] = mapped_column(JSON, default=list)
     summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     final_report: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    cycle: Mapped[int | None]
+    previous_brief_id: Mapped[str | None] = mapped_column(String(ID_LEN))
+    cycle_task_ids: Mapped[list[str] | None] = mapped_column(JSON)
+    conversation_id: Mapped[str | None] = mapped_column(String(ID_LEN))
+    conversation_context: Mapped[dict | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(32), default=BriefStatus.DRAFT.value)

@@ -21,10 +21,19 @@ CENT = Decimal("0.01")
 MAX_MONEY = Decimal("9999999999.99")
 
 
+def charge_text(value: Decimal) -> str:
+    text = format(value, "f")
+    if "." not in text:
+        return text
+    whole, fraction = text.split(".")
+    return whole + "." + fraction.rstrip("0").ljust(2, "0")
+
+
 def quantize_money(
     value: float | str | Decimal,
     *,
     max_value: Decimal | None = None,
+    quantum: Decimal = CENT,
     reject_positive_zero: bool = False,
 ) -> Decimal:
     try:
@@ -33,7 +42,7 @@ def quantize_money(
             raise ValueError("money must be finite")
         if amount < 0:
             raise ValueError("money must be >= 0")
-        quantized = amount.quantize(CENT, rounding=ROUND_HALF_UP)
+        quantized = amount.quantize(quantum, rounding=ROUND_HALF_UP)
     except InvalidOperation as exc:
         raise ValueError("money is outside the supported range") from exc
     if reject_positive_zero and amount > 0 and quantized == 0:

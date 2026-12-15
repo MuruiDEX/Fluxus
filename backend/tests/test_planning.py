@@ -408,6 +408,9 @@ async def test_create_plan_invalid_json_then_exhaustion(
     assert res.status_code == 200, res.text
     assert len(provider.calls) == 2
 
+    assert "Previous response failed validation" in provider.calls[1].messages[0].content
+    assert "Previous response failed validation" not in provider.calls[0].messages[0].content
+
     # Both generations unusable: 422, budget spent, nothing stored.
     brief_id, provider = await _make_plannable(
         api_client, headers, monkeypatch, plan_texts=["not json", '{"bogus": 1}']
@@ -426,7 +429,8 @@ async def test_create_plan_provider_error(
     brief_id, _ = await _make_plannable(api_client, headers, monkeypatch, plan_texts=[PLAN_TEXT])
     _mocked(monkeypatch, MockProvider(errors=[ProviderError("down")]))
     res = await api_client.post(_plan_url(brief_id), headers=headers)
-    assert res.status_code == 500, res.text
+    assert res.status_code == 502, res.text
+    assert res.json()["error"]["message"] == "The AI provider did not complete the request."
     assert await _brief_status(session, brief_id) == ("brief_ready", None)
 
 

@@ -11,6 +11,8 @@ import type {
 
 type SourceStatus = "idle" | "loading" | "ready" | "error";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 const store = vi.hoisted(() => ({
   current: {
     projects: {
@@ -302,6 +304,9 @@ describe("LiveOffice integration", () => {
     const markup = renderOffice();
 
     expect(markup).toContain("No project available");
+    expect(markup).toContain("Business team");
+    expect(markup).toContain("Create agent");
+    expect(markup).toContain('href="/agents"');
     expect(markup).toContain('href="/projects"');
     expect(markup).not.toContain("data-stage=");
   });

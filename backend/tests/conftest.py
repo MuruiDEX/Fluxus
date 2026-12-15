@@ -110,8 +110,8 @@ async def test_engine(test_db_url: str) -> AsyncEngine:
 @pytest_asyncio.fixture(loop_scope="session")
 async def session(test_engine: AsyncEngine) -> AsyncSession:
     async with test_engine.begin() as conn:
-        for table in TABLES:
-            await conn.execute(text(f"TRUNCATE {table} CASCADE"))
+        # One cascade per fixture, including shared dependencies only once.
+        await conn.execute(text(f"TRUNCATE {', '.join(TABLES)} CASCADE"))
     factory = session_factory(test_engine)
     async with factory() as sess:
         yield sess

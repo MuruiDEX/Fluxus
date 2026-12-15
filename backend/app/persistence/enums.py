@@ -125,6 +125,7 @@ class UsageCallKind(StrEnum):
     BRIEF_SUMMARY = "brief_summary"
     PLAN_GENERATION = "plan_generation"
     BRIEF_FINALIZE = "brief_finalize"
+    CONVERSATION = "conversation"
 
 
 class ReservationStatus(StrEnum):

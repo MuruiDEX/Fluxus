@@ -51,6 +51,7 @@ def _item(record) -> UsageItemResponse:
         model=record.model,
         callKind=record.call_kind,
         providerRequestId=record.provider_request_id,
+        generations=record.generations,
         promptTokens=record.prompt_tokens,
         completionTokens=record.completion_tokens,
         totalTokens=record.total_tokens,

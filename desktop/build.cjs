@@ -15,6 +15,7 @@ async function sha256(file) {
 
 async function packageWindows() {
   const origin = applicationOrigin(process.env.FLUXUS_DESKTOP_ORIGIN);
+  const output = process.env.FLUXUS_WINDOWS_OUTPUT || "../artifacts/demo-0.2/release-windows";
   const archive = `electron-v${devDependencies.electron}-win32-x64.zip`;
   const checksum = electronChecksums[archive];
   if (!checksum) throw new Error("The pinned Electron archive has no package checksum.");
@@ -29,11 +30,12 @@ async function packageWindows() {
       ...(localArchive ? { electronDist: resolve(localArchive) } : {
         electronDownload: { checksums: { [archive]: checksum } },
       }),
-      directories: { output: "../artifacts/demo-0.2/release-windows" },
+      directories: { output },
       files: [
         "main.cjs", "origin.cjs", "workspaces.cjs", "workspace-window.cjs",
+        "explorer.cjs", "explorer-preload.cjs", "explorer.html", "explorer.js", "explorer.css",
         "local-runtime.cjs", "runtime-device-store.cjs",
-        "workspace-preload.cjs", "workspace.html", "workspace.css", "workspace-ui.js",
+        "project-preload.cjs", "workspace-preload.cjs", "workspace.html", "workspace.css", "workspace-ui.js",
         "fluxus.ico", "package.json",
       ],
       extraMetadata: { fluxusOrigin: origin },

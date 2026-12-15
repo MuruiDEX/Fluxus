@@ -1,5 +1,8 @@
 "use client";
 
+import { Button } from "@/components/system/controls";
+import { LocalFiles } from "./ConversationTools";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
 import Link from "next/link";
@@ -142,8 +145,11 @@ export function useProjectWorkflow(businessId: string, projectId: string, enable
     try {
       const next = await apiGetProjectWorkflow(businessId, projectId, { signal: controller.signal });
       if (controller.signal.aborted) return { outcome: "skipped" };
-      setWorkflow((current) => scopedRunValue(current, key)?.finalization
-        ? current : { key, value: next });
+      setWorkflow((current) => {
+        const saved = scopedRunValue(current, key);
+        return saved?.briefId === next.briefId && saved?.finalization && !next.finalization
+          ? current : { key, value: next };
+      });
       return { outcome: "ok" };
     } catch {
       if (controller.signal.aborted) return { outcome: "skipped" };
@@ -188,7 +194,7 @@ export function useProjectWorkflow(businessId: string, projectId: string, enable
   const { state, activeTaskId } = run.run ?? {};
   const active = state === "running" || state === "waiting_approval"
     || Boolean(activeTaskId && state !== "needs_attention" && !run.run?.reasonCode);
-  const sync = useLiveRefresh(enabled && !workflow?.finalization, active, { fast: refresh });
+  const sync = useLiveRefresh(enabled, active, { fast: refresh });
   const saveReport = (result: ApiFinalize) => setWorkflow({
     key,
     value: {
@@ -196,6 +202,7 @@ export function useProjectWorkflow(businessId: string, projectId: string, enable
       phase: "finalized",
       message: null,
       finalization: result,
+      previousReports: workflow?.previousReports,
       contract: result.contract,
     },
   });
@@ -204,7 +211,7 @@ export function useProjectWorkflow(businessId: string, projectId: string, enable
 }
 
 export function ProjectWorkflowPanel({
-  businessId, projectId, execution, tasks, approvals, agents,
+  businessId, projectId, execution, tasks, approvals, agents, confirmStart = false,
 }: {
   businessId: string;
   projectId: string;
@@ -212,9 +219,24 @@ export function ProjectWorkflowPanel({
   tasks: readonly Task[];
   approvals: readonly Approval[];
   agents: readonly Agent[];
+  confirmStart?: boolean;
 }) {
   const { run, workflow, error, refresh, saveReport } = execution;
-  if (workflow?.finalization) return <FinalReportView result={workflow.finalization} />;
+  const [startVersion, setStartVersion] = useState<number | null>(null);
+  const history = workflow?.previousReports?.length ? (
+    <section aria-label="Previous reports" className="space-y-2 rounded-card border border-line p-3">
+      <h2 className="text-body-sm font-semibold">Previous reports</h2>
+      {workflow.previousReports.map((result) => (
+        <details key={result.briefId}>
+          <summary className="cursor-pointer text-caption text-brand">
+            {result.report.goal || "Saved report"}
+          </summary>
+          <FinalReportView result={result} businessId={confirmStart ? businessId : undefined} />
+        </details>
+      ))}
+    </section>
+  ) : null;
+  if (workflow?.finalization) return <><FinalReportView result={workflow.finalization} businessId={confirmStart ? businessId : undefined} />{history}</>;
   if (run.mode === "unknown" || (run.mode === "manual" && (!workflow || run.error))) {
     return error ? (
       <div className="text-caption text-fg-muted">
@@ -228,19 +250,35 @@ export function ProjectWorkflowPanel({
       <div className="flex flex-col gap-1">
         <PlanDriverPanel businessId={businessId} projectId={projectId}
           workflow={workflow ?? undefined} onSettled={refresh} onFinalized={saveReport} />
+        {history}
         {error && <p role="status" className="text-caption text-warning-fg">{error} Showing last known state.</p>}
       </div>
     );
   }
   if (!run.run) return null;
+  const runVersion = run.run.version;
+  const confirmation = startVersion === runVersion && run.run.allowedActions.includes("start");
   const finalizableBrief = workflow?.phase === "awaiting_finalization"
     && workflow.briefId
     && !run.run.activeTaskId && !["running", "waiting_approval"].includes(run.run.state);
   return (
     <section aria-label="Project execution" className="space-y-2 rounded-card border border-line bg-surface-sunken px-3 py-2.5">
       <ProjectRunStatus run={run.run} tasks={tasks} approvals={approvals} agents={agents} stale={!!error} />
-      <ProjectRunActions run={run.run} pending={run.pending} disabled={!!run.error}
-        issue={(command) => void run.issue(command)} commandError={run.commandError} />
+      <ProjectRunActions run={run.run} pending={run.pending} disabled={!!run.error || confirmation}
+        issue={(command) => {
+          if (command.action === "start" && confirmStart) setStartVersion(runVersion);
+          else void run.issue(command);
+        }} commandError={run.commandError} />
+      {confirmation && <div className="space-y-2 rounded-control border border-line bg-surface p-3">
+        <p className="text-caption">Start this plan and allow the assigned agents to work within the project budget?</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={!!run.error || run.pending !== null} onClick={() => {
+            setStartVersion(null);
+            void run.issue({ action: "start" });
+          }}>Confirm and start</Button>
+          <Button size="sm" variant="ghost" onClick={() => setStartVersion(null)}>Keep reviewing</Button>
+        </div>
+      </div>}
       {error && (
         <p role="status" className="text-caption text-warning-fg">
           {error} <button className="underline" onClick={() => void refresh()}>Refresh</button>
@@ -249,6 +287,7 @@ export function ProjectWorkflowPanel({
       {finalizableBrief && workflow.briefId && (
         <FinalizeSection businessId={businessId} briefId={workflow.briefId} onFinalized={saveReport} />
       )}
+      {history}
     </section>
   );
 }
@@ -468,7 +507,7 @@ export function FinalizeSection({
 }
 
 /** Persisted final report (verified rows only; recommendations stay separate). */
-export function FinalReportView({ result }: { result: ApiFinalize }) {
+export function FinalReportView({ result, businessId }: { result: ApiFinalize; businessId?: string }) {
   const { report, learnings, costs } = result;
   return (
     <div data-testid="final-report" className="flex w-full flex-col gap-2">
@@ -480,7 +519,9 @@ export function FinalReportView({ result }: { result: ApiFinalize }) {
           <ul className="space-y-1 text-[12px]">
             {report.artifacts.map((artifact) => (
               <li key={artifact.operationId} className="break-all">
-                {artifact.path.join("/")} · {artifact.bytes} B · attempt {artifact.generation}
+                {businessId ? <LocalFiles businessId={businessId} projectId={result.projectId} path={artifact.path}>
+                  {artifact.path.join("/")}
+                </LocalFiles> : artifact.path.join("/")} · {artifact.bytes} B · attempt {artifact.generation}
                 <span className="block text-ink-500" title={artifact.revision}>
                   {report.completed_tasks.find((task) => task.id === artifact.taskId)?.title ?? artifact.taskId}
                   {" · SHA-256 "}{artifact.revision.slice(0, 12)}

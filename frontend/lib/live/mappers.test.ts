@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { toDomainActivityEvent, toDomainAgent, toDomainApproval, toDomainBrainEntry, toDomainProject, toDomainTask } from "@/lib/live/mappers";
+import { formatUsageCost, toDomainActivityEvent, toDomainAgent, toDomainApproval, toDomainBrainEntry, toDomainProject, toDomainTask } from "@/lib/live/mappers";
 import type { ApiActivityEvent, ApiAgent, ApiApproval, ApiBrainEntry, ApiProject, ApiTask } from "@/lib/api";
+
+it("shows sub-cent charges without rounding them to free", () => {
+  expect(formatUsageCost(0.000475892)).toBe("$0.000475892");
+  expect(formatUsageCost(0.000000000001)).toBe("$0.000000000001");
+  expect(formatUsageCost(1.2)).toBe("$1.20");
+  expect(formatUsageCost(0)).toBe("$0.00");
+});
 
 const WIRE_TASK: ApiTask = {
   id: "t_1",

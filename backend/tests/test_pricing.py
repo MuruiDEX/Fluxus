@@ -33,6 +33,14 @@ def test_unknown_price_is_none_not_zero() -> None:
     assert quote.cost_source == "unknown"
 
 
+def test_subcent_provider_cost() -> None:
+    quote = pricing.price_usage(
+        provider="openrouter", model="flash", prompt_tokens=30, completion_tokens=16,
+        usage_reported=True, provider_cost=Decimal("0.000475892"),
+    )
+    assert quote.cost == Decimal("0.000475892")
+
+
 def test_provider_reported_cost_is_authoritative() -> None:
     pricing.register_tariff(T)
     quote = pricing.price_usage(
@@ -113,7 +121,7 @@ def test_cached_tokens_bill_at_cached_rate() -> None:
     assert quote.cost == Decimal("0.40")
 
 
-def test_half_up_rounding_to_cents() -> None:
+def test_tariff_preserves_subcent_usage() -> None:
     pricing.register_tariff(
         Tariff(
             provider="acme",
@@ -122,7 +130,7 @@ def test_half_up_rounding_to_cents() -> None:
             output_per_1k=Decimal("0.001"),
         )
     )
-    # 5 tokens * 0.001 / 1000 = 0.000005 -> rounds to 0.00
+    # 5 tokens * 0.001 / 1000 = 0.000005
     quote = pricing.price_usage(
         provider="acme",
         model="tiny",
@@ -130,7 +138,7 @@ def test_half_up_rounding_to_cents() -> None:
         completion_tokens=0,
         usage_reported=True,
     )
-    assert quote.cost == Decimal("0.00")
+    assert quote.cost == Decimal("0.000005")
     pricing.register_tariff(
         Tariff(
             provider="acme",
@@ -146,7 +154,7 @@ def test_half_up_rounding_to_cents() -> None:
         completion_tokens=0,
         usage_reported=True,
     )
-    assert quote2.cost == Decimal("1.81")  # 1.805 -> 1.81 (half up)
+    assert quote2.cost == Decimal("1.805")
 
 
 def test_upper_bound_requires_tariff_and_output_cap() -> None:

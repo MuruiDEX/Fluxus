@@ -126,3 +126,24 @@ test("managed project identity changes invalidate an in-flight grant", async t =
   }
   assert.deepEqual(await runtime.permissions(identity), { read: false, write: false });
 });
+
+test("conversation file retrieval is grant-bound, revision-bound and limited", async t => {
+  const { workspace, runtime } = await fixture(t);
+  const parts = ["outputs", "review.md"];
+  const file = path.join(workspace, ...parts);
+  await fs.writeFile(file, "# Review");
+  await assert.rejects(runtime.attachment(identity, parts, hash("# Review")));
+  await runtime.setGrant(identity, { read: true, write: false });
+  const result = await runtime.attachment(identity, parts, hash("# Review"));
+  assert.equal(result.text, "# Review");
+  await assert.rejects(runtime.attachment(identity, ["..", "review.md"], hash("# Review")));
+  await assert.rejects(runtime.attachment(identity, ["outputs", ".env"], hash("")));
+  await assert.rejects(runtime.attachment({ ...identity, project: "other" }, parts, hash("# Review")));
+  await fs.writeFile(file, "replaced");
+  await assert.rejects(runtime.attachment(identity, parts, hash("# Review")));
+  const oversized = "x".repeat(6001);
+  await fs.writeFile(file, oversized);
+  await assert.rejects(runtime.attachment(identity, parts, hash(oversized)));
+  await runtime.setGrant(identity, { read: false, write: false });
+  await assert.rejects(runtime.attachment(identity, parts, hash(oversized)));
+});

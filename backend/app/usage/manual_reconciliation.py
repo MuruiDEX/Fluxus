@@ -314,7 +314,7 @@ async def confirm_provider_charge(
 
     # Step 4: validate and normalize operator input.
     try:
-        amount = quantize_money(command.amount, max_value=MAX_MONEY)
+        amount = quantize_money(command.amount, max_value=MAX_MONEY, quantum=Decimal("1e-12"))
     except ValueError as exc:
         raise ReconciliationInvalid(str(exc)) from exc
     if amount <= 0:

@@ -38,6 +38,10 @@ class WorkspaceExecutionFailed(LlmError):
     code = "workspace_operation_blocked"
 
 
+class WorkspaceOutcomeUnknown(WorkspaceExecutionFailed):
+    code = "workspace_outcome_unknown"
+
+
 async def retire_operations(db, business, *scope):
     """Revocation fences queued work permanently, including across a later regrant."""
     await db.execute(
@@ -188,6 +192,8 @@ async def receive(ctx: CapabilityContext, item: str, capability: str) -> Capabil
                 if operation.status == "succeeded":
                     result = json.loads(cipher_for(ctx.settings).decrypt(operation.result))
                     return CapabilityResult(capability, True, {**result, "operationId": item})
+                if operation.status == "unknown":
+                    raise WorkspaceOutcomeUnknown("Check the local file before further action.")
                 if operation.status in TERMINAL:
                     raise WorkspaceExecutionFailed(
                         f"Desktop workspace operation ended as {operation.status}."
@@ -196,6 +202,7 @@ async def receive(ctx: CapabilityContext, item: str, capability: str) -> Capabil
                 if operation.expires_at <= now:
                     operation.status = "unknown" if operation.status == "running" else "expired"
                     operation.updated_at = now
+                    uncertain = operation.status == "unknown"
                     break
             await asyncio.sleep(0.25)
     except (asyncio.CancelledError, CapabilityOwnershipLost):
@@ -213,6 +220,8 @@ async def receive(ctx: CapabilityContext, item: str, capability: str) -> Capabil
                 operation.status = "unknown" if operation.status == "running" else "cancelled"
                 operation.updated_at = datetime.now(UTC)
         raise
+    if uncertain:
+        raise WorkspaceOutcomeUnknown("Desktop lost contact during the operation.")
     raise WorkspaceExecutionFailed(
         "Desktop went offline or did not confirm the workspace operation."
     )

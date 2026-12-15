@@ -9,13 +9,32 @@
  * honest errors with nothing persisted. No sleeps: every step waits on
  * concrete UI state.
  */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { ensureAuth, liveCard } from "./live-helpers";
 
 // One UI login per file (backend throttles repeated logins); the journey
 // reuses the saved session. Deleted by globalSetup before every run.
 const STATE_PATH = "e2e/.auth-state.json";
 const GOAL = "Launch the E2E intake slice.";
+
+const composer = (page: Page) => page.getByRole("textbox", { name: "Message to Fluxus" });
+const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+async function draft(page: Page, goal = GOAL) {
+  await page.goto("/projects/new");
+  await page.getByLabel("Conversation mode").selectOption("plan");
+  await composer(page).fill(goal);
+  await send(page).click();
+  await page.getByRole("button", { name: "Draft brief from conversation" }).click();
+}
+
+async function clarify(page: Page) {
+  await expect(page.getByText("Who is the offer for?")).toBeVisible({ timeout: 60_000 });
+  await composer(page).fill("Newcomers");
+  await send(page).click();
+  await expect(page.getByText("What does success look like in numbers?")).toBeVisible();
+  await composer(page).fill("More signups");
+  await send(page).click();
+}
 
 test.describe("LIVE auth (intake)", () => {
   test("login lands in the authenticated shell", async ({ page }) => {
@@ -30,37 +49,25 @@ test.describe.serial("LIVE intake to Brain", () => {
 
   test("empty goal is rejected without any request", async ({ page }) => {
     await page.goto("/projects/new");
-    await expect(page.getByText("What do you want to accomplish?")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.getByRole("button", { name: "Ask the Team Lead" }).click();
-    await expect(page.getByText("Describe the goal first.")).toBeVisible();
+    await expect(composer(page)).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Conversation history" })).toHaveCount(1);
+    await expect(page.getByText("Step 1 · Goal")).toHaveCount(0);
+    await expect(send(page)).toBeDisabled();
+    await page.getByRole("button", { name: "Market research" }).click();
+    await expect(composer(page)).toHaveValue(/Compare three competitors/);
+    await expect(page.getByRole("region", { name: "Conversation history" }).getByText(/Compare three competitors/)).toHaveCount(0);
   });
 
   test("invalid generation fails openly with nothing persisted", async ({ page }) => {
-    await page.goto("/projects/new");
-    await expect(page.getByText("What do you want to accomplish?")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.getByPlaceholder("I want to launch a fitness studio in Krakow.").fill(
-      "Launch it. [e2e-invalid]",
-    );
-    await page.getByRole("button", { name: "Ask the Team Lead" }).click();
+    await draft(page, "Launch it. [e2e-invalid]");
     await expect(page.getByText("Model output failed validation.")).toBeVisible({
       timeout: 60_000,
     });
   });
 
   test("provider outage fails openly with nothing persisted", async ({ page }) => {
-    await page.goto("/projects/new");
-    await expect(page.getByText("What do you want to accomplish?")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.getByPlaceholder("I want to launch a fitness studio in Krakow.").fill(
-      "Launch it. [e2e-down]",
-    );
-    await page.getByRole("button", { name: "Ask the Team Lead" }).click();
-    await expect(page.getByText("LLM request failed.")).toBeVisible({ timeout: 60_000 });
+    await draft(page, "Launch it. [e2e-down]");
+    await expect(page.getByText("The AI provider did not complete the request.")).toBeVisible({ timeout: 60_000 });
   });
 
   test("unknown brief resume is a clean error, not a fake brief", async ({ page }) => {
@@ -72,17 +79,8 @@ test.describe.serial("LIVE intake to Brain", () => {
   });
 
   test("goal → questions → answers → brief review", async ({ page }) => {
-    await page.goto("/projects/new");
-    await expect(page.getByText("What do you want to accomplish?")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.getByPlaceholder("I want to launch a fitness studio in Krakow.").fill(GOAL);
-    await page.getByRole("button", { name: "Ask the Team Lead" }).click();
-    await expect(page.getByText("Who is the offer for?")).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByText("What does success look like in numbers?")).toBeVisible();
-    await page.getByLabel("Who is the offer for?").fill("Newcomers");
-    await page.getByLabel("What does success look like in numbers?").fill("More signups");
-    await page.getByRole("button", { name: "Review brief" }).click();
+    await draft(page);
+    await clarify(page);
     // Brief review renders the server-validated summary (stub-static here),
     // not the echo and not the raw goal text.
     await expect(page.getByText("Desired outcome")).toBeVisible({ timeout: 60_000 });
@@ -90,20 +88,25 @@ test.describe.serial("LIVE intake to Brain", () => {
   });
 
   test("plan builds the project and links to it", async ({ page }) => {
-    await page.goto("/projects/new");
-    await expect(page.getByText("What do you want to accomplish?")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.getByPlaceholder("I want to launch a fitness studio in Krakow.").fill(GOAL);
-    await page.getByRole("button", { name: "Ask the Team Lead" }).click();
-    await expect(page.getByText("Who is the offer for?")).toBeVisible({ timeout: 60_000 });
-    await page.getByLabel("Who is the offer for?").fill("Newcomers");
-    await page.getByLabel("What does success look like in numbers?").fill("More signups");
-    await page.getByRole("button", { name: "Review brief" }).click();
+    await draft(page);
+    await clarify(page);
     await expect(page.getByText("Desired outcome")).toBeVisible({ timeout: 60_000 });
     await page.getByRole("button", { name: "Build plan & project" }).click();
     await expect(page.getByText("Planned — server confirmed.")).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByText("E2E Intake Project")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "E2E Intake Project" })).toBeVisible();
+    const plan = page.getByRole("region", { name: "Project plan and execution" });
+    await expect(plan.getByText("Depends on Prepare intake groundwork")).toBeVisible();
+    await expect(plan.getByRole("button", { name: "Edit", exact: true }).first()).toBeVisible();
+    const shots = process.env.FLUXUS_WORKSPACE_SCREENSHOTS;
+    if (shots) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.screenshot({ path: shots + "/workspace-desktop.png", fullPage: true });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(composer(page)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    if (shots) await page.screenshot({ path: shots + "/workspace-mobile.png", fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("link", { name: "Open project" }).click();
     // Deep link carries both ids for the driver and finalization.
     await expect(page).toHaveURL(/\/projects\/[^/]+\?brief=[^&]+/);
@@ -114,16 +117,8 @@ test.describe.serial("LIVE intake to Brain", () => {
 
   test("execution runs, gate approves, finalize reports to Brain", async ({ page }) => {
     // The project list links directly to the server-persisted workflow.
-    await page.goto("/projects/new");
-    await expect(page.getByText("What do you want to accomplish?")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.getByPlaceholder("I want to launch a fitness studio in Krakow.").fill(GOAL);
-    await page.getByRole("button", { name: "Ask the Team Lead" }).click();
-    await expect(page.getByText("Who is the offer for?")).toBeVisible({ timeout: 60_000 });
-    await page.getByLabel("Who is the offer for?").fill("Newcomers");
-    await page.getByLabel("What does success look like in numbers?").fill("More signups");
-    await page.getByRole("button", { name: "Review brief" }).click();
+    await draft(page);
+    await clarify(page);
     await expect(page.getByText("E2E outcome", { exact: true })).toBeVisible({ timeout: 60_000 });
     await page.getByRole("button", { name: "Build plan & project" }).click();
     await expect(page.getByText("Planned — server confirmed.")).toBeVisible({ timeout: 60_000 });

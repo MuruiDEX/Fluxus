@@ -176,6 +176,7 @@ async def test_read_capability_executes_audits_and_aggregates_usage(
     assert len(rows) == 1
     assert rows[0].usage_status == "confirmed"
     assert rows[0].prompt_tokens == 20 and rows[0].completion_tokens == 10
+    assert [g["promptTokens"] for g in rows[0].generations] == [10, 10]
 
     audit = [event.text for event in await _activity.list(session, BIZ) if event.kind == "system"]
     assert any("Capability project.tasks → ok" in text for text in audit)

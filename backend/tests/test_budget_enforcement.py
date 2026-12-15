@@ -28,6 +28,7 @@ from app.persistence.engine import session_factory
 from app.persistence.models.task import Task
 from app.persistence.models.usage import BudgetReservation, UsageRecord
 from app.persistence.repositories.concrete import (
+    AgentRepository,
     BusinessRepository,
     ProjectRepository,
     TaskRepository,
@@ -164,6 +165,24 @@ async def test_budget_too_small_for_upper_bound_refuses_before_send(
     assert provider.calls == []
     assert await make_task_status(session) == "not_started"
     assert await _reservations(session) == []
+
+
+@pytest.mark.parametrize("priced", [True, False])
+async def test_agent_ceiling_refuses_before_send(session: AsyncSession, priced: bool) -> None:
+    if priced:
+        pricing.register_tariff(TARIFF)
+    await make_world(session)
+    await make_task(session, status="not_started")
+    agent = await AgentRepository().get(session, BIZ, "ag_1")
+    agent.ai_budget = Decimal("0")
+    provider = MockProvider(texts=['{"summary": "should not run"}'])
+
+    result = await _run(session, provider, _request())
+
+    assert result.outcome == "refused"
+    assert result.error_code == ("budget_exceeded" if priced else "agent_budget_unpriced")
+    assert not provider.calls and await _reservations(session) == []
+    assert await make_task_status(session) == "not_started"
 
 
 async def test_allow_unpriced_opt_in_is_best_effort(session: AsyncSession) -> None:
@@ -690,8 +709,8 @@ async def test_concurrent_reservations_respect_budget(
     assert len(consumed) == 1
 
 
-@pytest.mark.parametrize("competitor", ["project", "business", "project_teamlead"])
-async def test_business_budget_serializes_admissions(
+@pytest.mark.parametrize("competitor", ["project", "business", "project_teamlead", "agent"])
+async def test_budget_serializes_admissions(
     session: AsyncSession, test_engine: AsyncEngine, competitor: str
 ) -> None:
     pricing.register_tariff(TARIFF)
@@ -699,7 +718,11 @@ async def test_business_budget_serializes_admissions(
     await make_project(session, "proj_2")
     await make_task(session, status="not_started")
     await make_task(session, "t_2", project_id="proj_2", status="not_started")
-    await BusinessRepository().update(session, BIZ, BIZ, {"ai_budget": _bound()})
+    if competitor == "agent":
+        agent = await AgentRepository().get(session, BIZ, "ag_1")
+        agent.ai_budget = _bound()
+    else:
+        await BusinessRepository().update(session, BIZ, BIZ, {"ai_budget": _bound()})
     await session.commit()
 
     factory = session_factory(test_engine)
@@ -721,7 +744,7 @@ async def test_business_budget_serializes_admissions(
         return result.error_code or result.outcome
 
     async def run_competitor() -> str:
-        if competitor == "project":
+        if competitor in ("project", "agent"):
             return await run_task(providers[1], "proj_2", "t_2")
         meter = TeamLeadMeter(
             factory,
@@ -768,6 +791,12 @@ async def test_business_budget_serializes_admissions(
     assert len(usages) == len(holds) == 1
     assert usages[0].usage_status == "confirmed"
     assert holds[0].status == "consumed" and holds[0].usage_record_id == usages[0].id
+    if competitor == "agent":
+        assert holds[0].agent_id == usages[0].agent_id == "ag_1"
+        confirmed, estimated, unresolved = await BudgetReservationRepository().agent_exposure(
+            session, BIZ, "ag_1"
+        )
+        assert (confirmed, estimated, unresolved) == (Decimal("0.10"), 0, 0)
     tasks = (await session.execute(select(Task))).scalars().all()
     for task in tasks:
         if task.id != holds[0].task_id:
@@ -776,13 +805,20 @@ async def test_business_budget_serializes_admissions(
             assert task.lease_owner is None
 
 
-async def test_ambiguous_task_hold_blocks_other_project(session: AsyncSession) -> None:
+@pytest.mark.parametrize("limited_scope", ["business", "agent"])
+async def test_ambiguous_task_hold_blocks_other_project(
+    session: AsyncSession, limited_scope: str
+) -> None:
     pricing.register_tariff(TARIFF)
     await make_world(session)
     await make_project(session, "proj_2")
     await make_task(session, status="not_started")
     await make_task(session, "t_2", project_id="proj_2", status="not_started")
-    await BusinessRepository().update(session, BIZ, BIZ, {"ai_budget": _bound()})
+    if limited_scope == "agent":
+        agent = await AgentRepository().get(session, BIZ, "ag_1")
+        agent.ai_budget = _bound()
+    else:
+        await BusinessRepository().update(session, BIZ, BIZ, {"ai_budget": _bound()})
     lost = TransientProviderError("connection lost after send")
     lost.ambiguous = True
     assert (await _run(session, MockProvider(errors=[lost]), _request())).outcome == "failed"

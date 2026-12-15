@@ -406,21 +406,21 @@ docker compose --env-file prod.env -f docker-compose.prod.yml config --quiet
 docker compose --env-file prod.env -f docker-compose.prod.yml build
 ```
 
-`config --quiet` is the topology proof: only Caddy publishes ports,
-`backend_net` is internal, and every `${VAR:?...}` resolves from your
-`prod.env` (a missing name fails here, before anything runs).
+`config --quiet` checks Compose syntax and required interpolation without
+printing the resolved environment. Only Caddy publishes host ports, and
+PostgreSQL attaches only to the internal `backend_net`.
 
 ### 14.4 Deploy sequence (first boot and upgrades)
 
 ```powershell
 cd deploy
 # 0. back up live data BEFORE any migration (§12) — never skip on upgrade
-# 1. start data + proxy dependencies
-docker compose --env-file prod.env -f docker-compose.prod.yml up -d postgres caddy
-# 2. run schema migrations one-shot (must exit 0)
-docker compose --env-file prod.env -f docker-compose.prod.yml up migrate
-# 3. start the app tier (waits on migrate success + backend readiness)
-docker compose --env-file prod.env -f docker-compose.prod.yml up -d backend frontend
+# 1. start the database
+docker compose --env-file prod.env -f docker-compose.prod.yml up -d --wait postgres
+# 2. run the schema gate and propagate its exit code
+docker compose --env-file prod.env -f docker-compose.prod.yml up --no-deps --exit-code-from migrate migrate
+# 3. start the app tier and ingress (gated on migration success and database readiness)
+docker compose --env-file prod.env -f docker-compose.prod.yml up -d backend frontend caddy
 docker compose --env-file prod.env -f docker-compose.prod.yml ps
 # 4. start autonomous execution after verifying provider configuration (§14.7)
 docker compose --env-file prod.env -f docker-compose.prod.yml up -d worker
@@ -551,10 +551,62 @@ named `muse_live_e2e` on a non-development port, then run
 
 ## Demo 0.2 account access and managed providers
 
-Apply migrations through `0023_provider_selection` in the LIVE environment.
-If the Turbopack CSS subprocess exits early on Windows, rerun the standard
-LIVE build from `frontend/` with `$env:NODE_PATH=(Resolve-Path node_modules).Path`.
-The repository configures its Tailwind loader for Turbopack.
+Use the existing Compose stack for the first LIVE installation on an
+approved Docker host. Caddy serves the LIVE Next.js app and proxies
+`/api/*` to FastAPI on the same HTTPS origin. PostgreSQL and the Engine worker
+have no public ports. Run migrations once and check that Alembic is at
+`0026_business_context` before release acceptance. Keep the `pgdata_prod`
+volume and back it up with the existing database procedure. It stores both
+business data and runtime operation history. Exercise an ordinary restart
+and confirm the same history remains available.
+
+Keep the existing Vercel DEMO project separate. Its build uses
+`NEXT_PUBLIC_APP_MODE=demo` and no LIVE API URL. Only public mode and origin
+belong in the LIVE frontend build. Keep encryption keys, database credentials
+and SMTP settings in the server environment. Caddy access logging is disabled
+because the Local Runtime proof travels in a custom request header. Do not
+enable request-header logging at any additional proxy.
+
+If using hosted services instead of this stack, choose the network and email
+plan before provisioning. A database service must have a private route from the
+API and worker, with no public database listener. A split Vercel/Railway setup
+needs an authorized HTTPS API upstream and a same-origin `/api/*` proxy at the
+LIVE frontend. Confirm that the hosting plan permits outbound implicit-TLS
+SMTP. The current email transport uses SMTP over TLS from connection start,
+typically port 465. The Compose deployment uses the public HTTPS origin for
+account links and keeps SMTP credentials out of the worker and migration job.
+
+### Cost assumptions for the first LIVE host
+
+The Compose option needs one Linux Docker host, persistent database storage,
+and a domain with an approved DNS record. Reusing a host with spare capacity
+and an existing domain avoids a new hosting subscription. Actual incremental
+cost depends on the owner's host, storage, backups, and traffic.
+
+Railway advertises Hobby from $5/month and Pro from $20/month, with usage
+overages. Vercel advertises Pro from $20/month plus usage. The existing
+DEMO can stay on its current project. Neon advertises a Free plan and a
+usage-based Launch plan, with private networking listed under Scale. A Neon
+endpoint that is reachable publicly does not meet the LIVE database requirement.
+Resend advertises a free SMTP tier with volume limits. Verify sender-domain
+ownership and plan limits before selecting it. Estimates exclude inference,
+domain registration and taxes.
+[Railway pricing](https://railway.com/pricing) ·
+[Vercel pricing](https://vercel.com/pricing) ·
+[Neon pricing](https://neon.com/pricing) ·
+[Resend pricing](https://resend.com/pricing)
+
+Before owner acceptance, run `deploy/verify.ps1` against the authorized HTTPS
+origin, check the worker's Compose heartbeat status, and verify registration
+and password reset with the approved mail sender. Verify the signed-in session
+survives restart. Then follow the [Windows release checklist](demo-02-release-notes.md)
+and the [OpenRouter scenario](demo-02-provider-acceptance.md). Obtain authorization
+for hosting, migrations and inference separately.
+
+Apply migrations through `0028_conversations` for the conversational LIVE build.
+If the Turbopack CSS subprocess exits early on Windows, set the same LIVE
+environment variables and run `node node_modules/next/dist/bin/next build --webpack`
+from `frontend/`. Both bundlers use the installed Tailwind loader.
 For loopback account tests, set `APP_ACCOUNT_EMAIL_TRANSPORT=outbox`, point
 `APP_ACCOUNT_OUTBOX_PATH` to a private temporary directory, and set
 `APP_ACCOUNT_PUBLIC_ORIGIN` to the local frontend origin. Inspect the outbox

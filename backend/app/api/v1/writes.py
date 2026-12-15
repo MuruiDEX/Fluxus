@@ -51,6 +51,7 @@ from app.core.auth import check_client_contract
 from app.core.identity import Identity, require_business, require_business_owner, require_session
 from app.persistence.enums import BrainCategory, BrainSourceType, ProjectStatus
 from app.persistence.exceptions import AgentDisabledError, DanglingReferenceError, new_id
+from app.persistence.models.project_run import RunState
 from app.persistence.repositories.base import (
     clamp_progress,
     quantize_ai_budget,
@@ -60,6 +61,7 @@ from app.persistence.repositories.concrete import (
     ActivityRepository,
     AgentRepository,
     BrainRepository,
+    BriefRepository,
     BusinessRepository,
     MembershipRepository,
     ProjectRepository,
@@ -68,6 +70,7 @@ from app.persistence.repositories.concrete import (
 )
 from app.persistence.repositories.project_runs import (
     get_project_run,
+    has_working_task,
     lock_project_admission,
     plan_edit_blocker,
 )
@@ -100,6 +103,7 @@ async def create_business(
             raise HTTPException(status_code=401, detail="Authentication required.")
         business = await _businesses.create(session, new_id(), {
             "name": body.name, "owner_name": user.display_name,
+            "industry": body.industry, "planning_context": body.context,
         })
         await MembershipRepository().grant(session, user.id, business.id, "owner")
         await _activity.append(session, business.id, {
@@ -107,7 +111,9 @@ async def create_business(
             "kind": "system",
             "text": "Business workspace created.",
         })
-        return _business_response(business, _settings(request).contract_version)
+        return _business_response(
+            business, _settings(request).contract_version, include_context=True
+        )
 
 
 def _invalid_enum(detail: str) -> HTTPException:
@@ -180,6 +186,15 @@ async def patch_business(
             raise _invalid_value(exc) from exc
     if body.allow_unpriced_ai is not None:
         patch["allow_unpriced_ai"] = body.allow_unpriced_ai
+    if body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise _invalid_value(ValueError("Enter a business name."))
+        patch["name"] = name
+    if body.industry is not None:
+        patch["industry"] = body.industry.strip()
+    if body.context is not None:
+        patch["planning_context"] = body.context.strip()
     async with factory() as session:
         async with session.begin():
             business = await _businesses.get(session, business_id, business_id)
@@ -198,7 +213,7 @@ async def patch_business(
                     "text": f"Business {business_id} updated by {actor}.",
                 },
             )
-            return _business_response(business, settings.contract_version)
+            return _business_response(business, settings.contract_version, include_context=True)
 
 
 @router.post(
@@ -335,7 +350,9 @@ async def delete_brain_entry(
                     "text": f"Brain entry {entry_id} deleted by {actor}.",
                 },
             )
-            return BrainDeleteResponse(id=entry_id, deleted=True, contract=settings.contract_version)
+            return BrainDeleteResponse(
+                id=entry_id, deleted=True, contract=settings.contract_version
+            )
 
 
 @router.patch(
@@ -354,7 +371,7 @@ async def patch_project(
     factory = _factory(request)
     # Project metadata remains member-editable, but changes that affect AI
     # budget enforcement require the established business-owner guard.
-    if body.ai_budget is not None or body.allow_unpriced_ai is not None:
+    if any(value is not None for value in (body.ai_budget, body.allow_unpriced_ai, body.archived)):
         await require_business_owner(request, identity)
     if body.status is not None and body.status not in {s.value for s in ProjectStatus}:
         raise _invalid_enum(f"Unknown project status: {body.status!r}.")
@@ -389,9 +406,32 @@ async def patch_project(
     try:
         async with factory() as session:
             async with session.begin():
+                if body.archived is not None:
+                    await lock_project_admission(session, business_id, project_id)
+                    if await MembershipRepository().lock_role(
+                        session, identity.user_id, business_id
+                    ) != "owner":
+                        raise HTTPException(403, "Business owner required.")
                 project = await _projects.get(session, business_id, project_id)
                 if project is None:
                     raise HTTPException(status_code=404, detail="Project not found in scope.")
+                if body.archived and not project.archived:
+                    brief = await BriefRepository().get_for_project(
+                        session, business_id, project_id
+                    )
+                    run = await get_project_run(session, business_id, project_id)
+                    if (
+                        brief is None or brief.status != "completed"
+                        or (run is not None and (
+                            run.state != RunState.COMPLETED or run.active_attempts()
+                        ))
+                        or await has_working_task(session, business_id, project_id)
+                    ):
+                        raise HTTPException(
+                            409, "Only finalized, settled projects can be archived."
+                        )
+                if body.archived is not None:
+                    patch["archived"] = body.archived
                 if patch.keys() & {"title", "goal", "team_ids"}:
                     await _guard_plan_edit(session, business_id, project_id)
                 if "team_ids" in patch:

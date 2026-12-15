@@ -64,6 +64,20 @@ async def test_unknown_cost_is_null_never_zero(session: AsyncSession) -> None:
     assert row.cost_amount is None
 
 
+async def test_subcent_ledger_replay(session: AsyncSession) -> None:
+    await make_world(session)
+    await make_task(session)
+    amount = Decimal("0.000475892")
+    row = _usage_data(project_id="proj_1", task_id="t_1", agent_id="ag_1", cost_amount=amount)
+    first = await _usage.append(session, BIZ, row)
+    again = await _usage.append(session, BIZ, row)
+    assert first.id == again.id
+    assert await recalculate_task_cost(session, BIZ, "t_1") == amount
+    assert await recalculate_project_spend(session, BIZ, "proj_1") == amount
+    await session.refresh(first)
+    assert first.cost_amount == amount
+
+
 async def test_confirmed_cost_recomputes_task_and_project(session: AsyncSession) -> None:
     await make_world(session)
     await make_task(session)

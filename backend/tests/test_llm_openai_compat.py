@@ -55,6 +55,17 @@ def _provider(handler, **over) -> OpenAICompatProvider:
 # ---------------------------------------------------------------- success ---
 
 
+async def test_truncated_response_keeps_usage_without_text() -> None:
+    payload = _ok_payload('{"summary":"unfinished"}')
+    payload["choices"][0]["finish_reason"] = "length"
+    provider = _provider(lambda request: httpx.Response(200, json=payload))
+    with pytest.raises(BadResponseError, match="truncated") as err:
+        await provider.complete(_req(structured=StructuredOutput()))
+    assert err.value.receipt.provider_request_id == "chatcmpl-1"
+    assert err.value.receipt.usage.total_tokens == 5
+    assert err.value.receipt.text == ""
+
+
 async def test_complete_success_and_usage() -> None:
     seen: list[dict] = []
 
@@ -806,3 +817,65 @@ async def test_stream_cancellation_closes_and_propagates() -> None:
         await task
     assert calls == 1  # cancelled streams are never retried
     assert served_chunks == 1
+
+
+async def test_stream_yields_before_eof_and_preserves_usage():
+    gate = asyncio.Event()
+
+    class Delayed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield _event("First")
+            await gate.wait()
+            yield (
+                b'data: {"id":"r1","choices":[],'
+                b'"usage":{"prompt_tokens":7,"completion_tokens":3}}\n\n'
+            )
+            yield _event(None)
+
+    provider = _provider(lambda _: httpx.Response(200, stream=Delayed()))
+    stream = provider.stream(_req())
+    assert (await asyncio.wait_for(anext(stream), 1)).delta == "First"
+    gate.set()
+    final = [part async for part in stream][-1]
+    assert final.done and final.usage.total_tokens == 10
+    assert final.provider_request_id == "r1"
+
+
+async def test_sse_requires_done_even_after_complete_lines():
+    provider = _provider(lambda _: _sse_response([_event("Partial")]))
+    with pytest.raises(BadResponseError):
+        await _collect(provider, _req())
+
+
+async def test_stream_json_fallback_is_one_response_and_one_request():
+    requests = []
+
+    def handler(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "completion-1",
+                "choices": [{"message": {"content": "Complete"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4},
+            },
+        )
+
+    chunks = [chunk async for chunk in _provider(handler).stream(_req())]
+    assert len(requests) == 1 and requests[0]["stream"] is True
+    assert len(chunks) == 1 and chunks[0].done
+    assert chunks[0].delta == "Complete"
+    assert chunks[0].usage.total_tokens == 14
+
+
+async def test_stream_rejects_inline_error_after_delta():
+    chunks = [_event("Partial"), b'data: {"error":{"message":"private"}}\n\n', _event(None)]
+    with pytest.raises(BadResponseError, match="invalid stream event"):
+        await _collect(_provider(lambda _: _sse_response(chunks)), _req())
+
+
+async def test_stream_decodes_multibyte_character_split_between_packets():
+    raw = 'data: {"choices":[{"delta":{"content":"Привет"}}]}\n\n'.encode()
+    split = raw.index("П".encode()) + 1
+    chunks = [raw[:split], raw[split:], _event(None)]
+    assert await _collect(_provider(lambda _: _sse_response(chunks)), _req()) == ("Привет", True)

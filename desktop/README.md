@@ -117,6 +117,14 @@ operation history after restart. The harness supplies the test session and
 responses to native dialogs. Optionally set `FLUXUS_RUNTIME_EVIDENCE_DIR` to
 an existing directory and `FLUXUS_RUNTIME_SCREENSHOT` to a PNG output path.
 
+To include the conversational web UI in the same test, build the LIVE frontend
+with `NEXT_PUBLIC_API_URL=https://127.0.0.1:3288` and
+`NEXT_PUBLIC_ALLOW_INSECURE_API=1` for the local fixture. Start it on a local
+port and set `FLUXUS_ACCEPTANCE_WEB_UI_PORT` to that port. The test serves the
+web build and API under its ephemeral loopback HTTPS origin. With a screenshot
+path configured, it saves the Business Architect and the desktop and mobile
+project dialogue alongside the workspace capture.
+
 The builder produces unsigned test artifacts. Signing, updates and public
 distribution are outside this build. Before distribution, test installation,
 login, navigation, restart and uninstall in a disposable Windows profile

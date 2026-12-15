@@ -35,9 +35,10 @@ class Project(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     goal: Mapped[str] = mapped_column(String(2000), default="")
     status: Mapped[str] = mapped_column(String(32), default=ProjectStatus.PLANNING.value)
     progress: Mapped[int] = mapped_column(default=0)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
     budget: Mapped[Decimal] = mapped_column(MONEY, default=0)
     ai_budget: Mapped[Decimal] = mapped_column(MONEY, default=0)
-    ai_spent: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    ai_spent: Mapped[Decimal] = mapped_column(Numeric(22, 12), default=0)
     # Stage 16: explicit opt-in to run AI with no priceable tariff. Off by
     # default (fail-closed: `budget_unpriced`); when on, the budget becomes
     # best-effort — the real provider bill may exceed `ai_budget`.

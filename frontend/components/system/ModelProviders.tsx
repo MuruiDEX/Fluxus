@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { Card } from "@/components/system/ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, api, apiListAgents } from "@/lib/api";
 import { Button, Input, Select } from "@/components/system/controls";
@@ -58,7 +60,7 @@ export function ModelProviders({ businessId }: { businessId: string }) {
       .finally(() => { pending.current = false; setBusy(false); });
   }
 
-  return <div className="space-y-4 py-3">
+  return <div className="space-y-5 py-4">
     <p className="text-body-sm text-fg-muted">
       Configure hosted AI connections and check the available model IDs.
     </p>
@@ -68,11 +70,13 @@ export function ModelProviders({ businessId }: { businessId: string }) {
       setError("");
       setRevision((old) => old + 1);
     }}>Retry</Button>}
+    {rows?.length === 0 && <p className="rounded-control border border-line bg-surface-sunken/40 p-4 text-caption text-fg-muted">No connections yet. Add a provider below to configure a model for this business.</p>}
     {rows?.map((row) => <ProviderRow key={row.id} row={row} url={`${url}/${row.id}`}
       update={(value) => setRows((items) => (items ?? [])
         .flatMap((item) => item.id === row.id ? value ? [value] : [] : [item]))} />)}
     {rows && <ProviderRouting key={businessId} rows={rows} url={url} businessId={businessId} />}
-    {rows && <form onSubmit={connect} className="grid gap-3 rounded-control border border-line p-3 sm:grid-cols-2">
+    {rows && <form onSubmit={connect} className="grid gap-4 rounded-control border border-line bg-surface-sunken/40 p-4 sm:grid-cols-2">
+      <h3 className="text-body-sm font-semibold sm:col-span-2">Add a provider connection</h3>
       <FormField id="provider-kind" label="Provider" required>
         {(control) => <Select {...control} id="provider-kind" value={kind}
           onChange={(event) => {
@@ -134,12 +138,14 @@ function ProviderRow({ row, url, update }: { row: Provider; url: string; update:
     }
   }
 
-  async function patch(body: { model: string } | { enabled: boolean }) {
+  const [replacingKey, setReplacingKey] = useState(false);
+  const [replacement, setReplacement] = useState("");
+  async function patch(body: { model: string } | { enabled: boolean } | { apiKey: string }) {
     update(await api<Provider>(url, { method: "PATCH", body }));
     setFeedback("Connection updated.");
   }
 
-  return <div className="space-y-3 rounded-control border border-line p-3">
+  return <div className="space-y-3 rounded-control border border-line p-4">
     <h3 className="break-words text-body-sm font-semibold">{row.name} · {row.enabled ? "Enabled" : "Disabled"}</h3>
     <p className="break-all text-caption text-fg-muted">{providers[row.kind]} · {row.endpoint}</p>
     <p className="text-caption text-fg-muted">
@@ -175,6 +181,23 @@ function ProviderRow({ row, url, update }: { row: Provider; url: string; update:
         <Button variant="secondary" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
       </> : <Button variant="secondary" disabled={busy} onClick={() => setConfirm(true)}>Disconnect</Button>}
     </div>
+    {replacingKey ? <form className="space-y-2 border-t border-line pt-3" onSubmit={(event) => {
+      event.preventDefault();
+      void action(async () => {
+        await patch({ apiKey: replacement });
+        setReplacement("");
+        setReplacingKey(false);
+      });
+    }}>
+      <FormField id={`replacement-${row.id}`} label="New API key">
+        {(control) => <Input {...control} id={`replacement-${row.id}`} required type="password" autoComplete="off"
+          maxLength={1024} value={replacement} onChange={(event) => setReplacement(event.target.value)} />}
+      </FormField>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy || !replacement.trim()}>Replace key</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => { setReplacement(""); setReplacingKey(false); }}>Cancel</Button>
+      </div>
+    </form> : <Button variant="ghost" disabled={busy} onClick={() => setReplacingKey(true)}>Replace credentials</Button>}
     {error && <p role="alert" className="text-caption text-danger-fg">{error}</p>}
     {feedback && <p role="status" className="text-caption text-fg-muted">{feedback}</p>}
   </div>;
@@ -183,12 +206,35 @@ function ProviderRow({ row, url, update }: { row: Provider; url: string; update:
 
 type Selection = { agentId: string | null; connectionId: string | null; model: string | null };
 
-function ProviderRouting({ rows, url, businessId }: { rows: Provider[]; url: string; businessId: string }) {
+export function AgentModelSettings({ businessId, agentId }: { businessId: string; agentId: string }) {
+  const url = `/api/v1/businesses/${encodeURIComponent(businessId)}/providers`;
+  const [rows, setRows] = useState<Provider[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const abort = new AbortController();
+    void api<Provider[]>(url, { signal: abort.signal }).then((result) => {
+      if (!abort.signal.aborted) setRows(result);
+    }).catch((cause: unknown) => { if (!abort.signal.aborted) setError(message(cause)); });
+    return () => abort.abort();
+  }, [url]);
+  return <Card className="mt-3 p-4">
+    <h2 className="mb-3 text-heading-sm font-semibold">Execution model</h2>
+    {error ? <p role="alert" className="text-caption text-danger-fg">{error}</p>
+      : rows ? <ProviderRouting rows={rows} url={url} businessId={businessId} fixedAgentId={agentId} />
+      : <p role="status" className="text-caption text-fg-muted">Loading connections…</p>}
+    {(!rows?.some((row) => row.enabled)) && <Link href="/settings#models" className="mt-3 inline-block text-caption font-semibold text-brand">Open Models &amp; Providers</Link>}
+  </Card>;
+}
+
+function ProviderRouting({ rows, url, businessId, fixedAgentId }: {
+  rows: Provider[]; url: string; businessId: string; fixedAgentId?: string;
+}) {
   const [agents, setAgents] = useState<{ id: string; name: string }[]>([]);
   const [routing, setRouting] = useState<{ routingEnabled: boolean; selections: Selection[] } | null>(null);
-  const [agentId, setAgentId] = useState("");
+  const [agentId, setAgentId] = useState(fixedAgentId ?? "");
   const [connectionId, setConnectionId] = useState("");
   const [model, setModel] = useState("");
+  const [catalog, setCatalog] = useState<{ connectionId: string; models: string[] } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -198,17 +244,19 @@ function ProviderRouting({ rows, url, businessId }: { rows: Provider[]; url: str
     const abort = new AbortController();
     void Promise.all([
       api<{ routingEnabled: boolean; selections: Selection[] }>(`${url}/selection`, { signal: abort.signal }),
-      apiListAgents(businessId, { limit: 200 }, { signal: abort.signal }),
+      fixedAgentId ? Promise.resolve({ items: [] }) : apiListAgents(businessId, { limit: 200 }, { signal: abort.signal }),
     ]).then(([result, roster]) => {
       if (abort.signal.aborted) return;
       setRouting(result);
       setAgents(roster.items);
-      setConnectionId(result.selections.find((part) => !part.agentId)?.connectionId ?? "");
+      const saved = result.selections.find((part) => part.agentId === (fixedAgentId ?? null));
+      setConnectionId(saved?.connectionId ?? "");
+      setModel(saved?.model ?? "");
     }).catch((cause: unknown) => {
       if (!abort.signal.aborted) setError(message(cause));
     });
     return () => abort.abort();
-  }, [businessId, url]);
+  }, [businessId, fixedAgentId, url]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -227,7 +275,8 @@ function ProviderRouting({ rows, url, businessId }: { rows: Provider[]; url: str
           ...current.selections.filter((item) => item.agentId !== selection.agentId), selection,
         ],
       } : current);
-      setNotice("Model routing saved.");
+      setNotice(selection.agentId ? "Model routing saved."
+        : selection.connectionId ? "Business default and Team Lead saved." : "Business default cleared.");
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -241,8 +290,15 @@ function ProviderRouting({ rows, url, businessId }: { rows: Provider[]; url: str
     {routing && !routing.routingEnabled && <p className="text-caption text-fg-muted">
       The server uses its deployment-wide provider. Saved routing takes effect when business model routing is enabled.
     </p>}
+    {routing?.routingEnabled && !fixedAgentId && !agentId
+      && !rows.some((row) => row.enabled
+        && row.id === routing.selections.find((item) => item.agentId === null)?.connectionId)
+      && <p className="text-caption text-fg-muted">
+        This business has no active default. Select an enabled connection and save model routing
+        to use it for Team Lead and agents that inherit the business default.
+      </p>}
     {routing && <>
-      <FormField id="routing-target" label="Route for">
+      {!fixedAgentId && <FormField id="routing-target" label="Route for">
         {(control) => <Select {...control} id="routing-target" value={agentId} disabled={busy}
           onChange={(event) => {
             const next = event.target.value;
@@ -256,9 +312,10 @@ function ProviderRouting({ rows, url, businessId }: { rows: Provider[]; url: str
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
         </Select>}
       </FormField>
+      }
       <FormField id="routing-provider" label="Connection">
         {(control) => <Select {...control} id="routing-provider" value={connectionId} disabled={busy}
-          onChange={(event) => setConnectionId(event.target.value)}>
+          onChange={(event) => { setConnectionId(event.target.value); setModel(""); setCatalog(null); }}>
           <option value="">{agentId ? "Use business default" : "No default connection"}</option>
           {rows.map((row) => <option key={row.id} value={row.id} disabled={!row.enabled}>
             {row.name} · {row.model}
@@ -267,11 +324,39 @@ function ProviderRouting({ rows, url, businessId }: { rows: Provider[]; url: str
             && <option value={connectionId} disabled>Disconnected connection</option>}
         </Select>}
       </FormField>
-      {agentId && connectionId && <FormField id="routing-model" label="Agent model override">
+      {agentId && connectionId && <>
+      <FormField id="routing-model" label="Agent model override">
         {(control) => <Input {...control} id="routing-model" maxLength={200} value={model}
-          placeholder="Use the connection model" onChange={(event) => setModel(event.target.value)} />}
-      </FormField>}
-      <Button type="submit" variant="secondary" disabled={busy}>Save model routing</Button>
+          list="routing-catalog" placeholder="Use the connection model" onChange={(event) => setModel(event.target.value)} />}
+      </FormField>
+      <datalist id="routing-catalog">{catalog?.connectionId === connectionId && catalog.models.map((id) =>
+        <option key={id} value={id} />)}</datalist>
+      {catalog?.connectionId === connectionId && catalog.models.length > 0 &&
+        <FormField id="routing-discovered-model" label="Discovered models">
+          {(control) => <Select {...control} id="routing-discovered-model" disabled={busy}
+            value={catalog.models.includes(model) ? model : ""}
+            onChange={(event) => setModel(event.target.value)}>
+            <option value="">Choose a discovered model or use the connection model</option>
+            {catalog.models.map((id) => <option key={id} value={id}>{id}</option>)}
+          </Select>}
+        </FormField>}
+      <Button type="button" variant="secondary" disabled={busy || !rows.some((row) => row.id === connectionId && row.enabled)}
+        onClick={async () => {
+          if (pending.current) return;
+          pending.current = true;
+          setBusy(true);
+          setError("");
+          setNotice("");
+          try {
+            const result = await api<{ models: string[] }>(`${url}/${connectionId}/models`, { method: "POST" });
+            setCatalog({ connectionId, models: result.models });
+            setNotice(result.models.length ? "Model choices loaded." : "The connection returned no model IDs.");
+          } catch (cause) { setError(message(cause)); }
+          finally { pending.current = false; setBusy(false); }
+        }}>Discover models for this agent</Button>
+      </>}
+      <Button type="submit" variant="primary" disabled={busy || !routing.routingEnabled
+        || Boolean(connectionId && !rows.some((row) => row.enabled && row.id === connectionId))}>Save model routing</Button>
     </>}
     {error && <p role="alert" className="text-caption text-danger-fg">{error}</p>}
     {notice && <p role="status" className="text-caption text-fg-muted">{notice}</p>}

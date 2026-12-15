@@ -111,6 +111,7 @@ export interface Project {
   goal: string;
   status: "planning" | "in_progress" | "review" | "completed";
   progress: number;
+  archived?: boolean;
   budget: number;
   aiBudget: number;
   aiSpent: number;
@@ -128,7 +129,8 @@ export type UsageCallKind =
   | "brief_questions"
   | "brief_summary"
   | "plan_generation"
-  | "brief_finalize";
+  | "brief_finalize"
+  | "conversation";
 
 export interface UsageRecord {
   id: ID;

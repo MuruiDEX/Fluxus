@@ -259,6 +259,7 @@ beforeEach(() => {
   useLiveProjects.setState({ status: "idle", businessId: null, projects: [], total: 0, error: null });
   useLiveTasks.setState({ status: "idle", key: null, tasks: [], error: null });
   useLiveBrain.setState({
+    scope: null,
     status: "idle",
     businessId: null,
     category: null,
@@ -450,6 +451,10 @@ describe("patchTask", () => {
 describe("createBrain", () => {
   it("creates via 201, reloads the list, quotes the server id", async () => {
     signIn();
+    useLiveBrain.setState({
+      status: "ready", businessId: "biz_test", category: "goals",
+      scope: { businessId: "biz_test", category: "goals" },
+    });
     const calls = mockFetch([
       {
         test: (u, init) => u.endsWith("/brain") && init?.method === "POST",
@@ -457,7 +462,8 @@ describe("createBrain", () => {
         body: brainEntryJson("br_9"),
       },
       {
-        test: (u, init) => u.includes("/brain") && (init?.method ?? "GET") === "GET",
+        test: (u, init) => new URL(u).pathname.endsWith("/businesses/biz_test/brain")
+          && new URL(u).searchParams.get("category") === "goals" && (init?.method ?? "GET") === "GET",
         status: 200,
         body: brainPage(["br_9"]),
       },
@@ -654,7 +660,7 @@ describe("agent lifecycle", () => {
 });
 
 describe("entry buttons (closed static markup)", () => {
-  it("render Edit / Add note triggers without opening forms", () => {
+  it("renders Edit / Add knowledge triggers without opening forms", () => {
     const projectHtml = renderToStaticMarkup(
       createElement(ProjectEditButton, { businessId: "biz_test", project: projectObj() }),
     );
@@ -668,7 +674,7 @@ describe("entry buttons (closed static markup)", () => {
     const brainHtml = renderToStaticMarkup(
       createElement(BrainCreateButton, { businessId: "biz_test" }),
     );
-    expect(brainHtml).toContain("Add note");
+    expect(brainHtml).toContain("Add knowledge");
     expect(brainHtml).not.toContain("Save to Business Brain");
   });
 

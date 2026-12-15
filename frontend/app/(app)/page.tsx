@@ -32,6 +32,7 @@ import {
   SystemOverview,
 } from "@/components/dashboard/panels";
 import { Card, LiveBadge, PageHeader, PrimaryButton, Skeleton } from "@/components/system/ui";
+import { WorkspaceSetup } from "@/components/system/WorkspaceSetup";
 import { LiveSyncStatus } from "@/components/system/LiveSyncStatus";
 import { combineRefreshReports, hasActiveWork } from "@/lib/live/live-refresh";
 import { useLiveRefresh } from "@/lib/live/use-live-refresh";
@@ -206,7 +207,8 @@ function LiveDashboard({ businessId }: { businessId: string }) {
   const projects = useLiveProjects((s) => s.projects);
   const projectsStatus = useLiveProjects((s) => s.status);
   const tasks = useLiveTasks((s) => s.tasks);
-  const tasksStatus = useLiveTasks((s) => s.status);
+  const taskLoadStatus = useLiveTasks((s) => s.status);
+  const tasksStatus = projectsStatus === "error" ? "error" : taskLoadStatus;
   const tasksError = useLiveTasks((s) => s.error);
   const agents = useLiveAgentsList((s) => s.agents);
   const agentsStatus = useLiveAgentsList((s) => s.status);
@@ -218,7 +220,6 @@ function LiveDashboard({ businessId }: { businessId: string }) {
   const activityError = useLiveActivity((s) => s.error);
   const spendStatus = useLiveUsage((s) => s.status);
   const spendSummary = useLiveUsage((s) => s.summary);
-  const spendError = useLiveUsage((s) => s.error);
   const setCommandOpen = useUI((s) => s.setCommandOpen);
 
   // One poller for the dashboard: the workflow rows (tasks, agents, approvals)
@@ -261,9 +262,10 @@ function LiveDashboard({ businessId }: { businessId: string }) {
         useLiveUsage.getState().load({ businessId }),
       ]);
       if (cancelled) return;
-      const projectIds = useLiveProjects.getState().projects.map((project) => project.id);
-      if (projectIds.length > 0) {
-        await useLiveTasks.getState().loadAll(businessId, projectIds);
+      const loaded = useLiveProjects.getState();
+      if (loaded.status === "ready" && loaded.businessId === businessId) {
+        // An empty list still settles the task store without an API request.
+        await useLiveTasks.getState().loadAll(businessId, loaded.projects.map((project) => project.id));
       }
     })();
     return () => {
@@ -313,6 +315,8 @@ function LiveDashboard({ businessId }: { businessId: string }) {
         }
       : null;
 
+  const workflowSources = [projectsStatus, agentsStatus, approvalsStatus];
+  if (activeProject) workflowSources.push(tasksStatus);
   // `businessStatus === "error"` is handled by the early return above, so it
   // is not part of this union (the narrowed type made the check dead code).
   const degraded =
@@ -349,7 +353,7 @@ function LiveDashboard({ businessId }: { businessId: string }) {
             approvals={approvals}
             projects={projects}
             state={tasksStatus === "error" || agentsStatus === "error" ? "error" : tasksStatus}
-            error={tasksError ?? agentsError ?? spendError}
+            error={tasksError ?? agentsError}
           />
         }
         departments={<DepartmentsPanel agents={agents} state={agentsStatus} />}
@@ -367,11 +371,18 @@ function LiveDashboard({ businessId }: { businessId: string }) {
             approvalsState={approvalsStatus}
           />
         }
-        quick={<QuickActions />}
+        quick={<div className="space-y-4">
+          <WorkspaceSetup key={businessId} businessId={businessId}
+            hasAgents={agentsStatus === "ready" ? agents.some((agent) => agent.hired) : null}
+            hasProject={projectsStatus === "ready" ? projects.length > 0 : null} />
+          <QuickActions />
+        </div>}
         activity={<RecentActivity events={events} state={activityStatus} error={activityError} />}
         workflow={
           <AgentWorkflow
             mode="live"
+            state={workflowSources.includes("error") ? "error" :
+              workflowSources.every((status) => status === "ready") ? "ready" : "loading"}
             project={activeProject}
             tasks={tasks}
             agents={agents}

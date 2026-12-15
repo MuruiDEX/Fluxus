@@ -257,7 +257,19 @@ function createLocalRuntime(profile, workspaces = createWorkspaces(profile), now
     return snapshot;
   }
 
-  return { setGrant, permissions, execute, reconcile };
+  async function attachment(identity, parts, revision) {
+    const owner = scope(identity);
+    const command = commandFor({ operation: "workspace.read", path: parts });
+    if (!/\.(txt|md|csv|json)$/i.test(parts.at(-1))) throw new Error("Choose a supported file.");
+    const grant = await authorize(owner, false);
+    const result = await read(grant.root, command);
+    if (result.revision !== revision) throw new Error("File changed. Preview it again.");
+    if (!result.text || result.text.length > 6000) throw new Error("Choose a file with 1–6000 characters.");
+    await authorize(owner, false);
+    return result;
+  }
+
+  return { setGrant, permissions, execute, reconcile, attachment };
 }
 
 module.exports = { createLocalRuntime };

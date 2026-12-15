@@ -6,7 +6,7 @@ under. Money/series are JSON (contract shapes); ledger money lives on tasks.
 
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Integer, Numeric, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, Integer, Numeric, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.base import Base, IdMixin, TimestampMixin
@@ -29,6 +29,7 @@ class Business(IdMixin, TimestampMixin, Base):
     metrics: Mapped[dict] = mapped_column(JSON, default=dict)
     revenue_series: Mapped[list] = mapped_column(JSON, default=list)
     notes: Mapped[str] = mapped_column(Text, default="")
+    planning_context: Mapped[str] = mapped_column(Text, default="", server_default=text("''"))
     # Stage 18 S2: business-scoped Team Lead calls (no project yet) reserve
     # against this ceiling. Zero means no business limit; project budgets are
     # independent and remain the only cap for project-scoped calls.

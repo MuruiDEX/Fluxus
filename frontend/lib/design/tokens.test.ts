@@ -310,8 +310,8 @@ describe("page consumers adopt the shared primitives", () => {
       expect(toneBlock, status).toContain(`${status}: "${tone}"`);
     }
 
-    // The label still comes from projectStatusView, never a local literal.
-    expect(projects).toContain("{status.label}");
+    // Archived projects override the live status label.
+    expect(projects).toContain('{p.archived ? "Archived" : status.label}');
     expect(projects).not.toMatch(/\b(?:slate|amber|emerald)-\d{2,3}\b/);
   });
 

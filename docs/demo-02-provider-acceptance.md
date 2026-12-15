@@ -1,11 +1,45 @@
 # Demo 0.2 real provider acceptance
 
+## Owner gate and blind variant
+
+Prepared only. No real request or spend has been authorized. Leave Acceptance
+Sponsor, its fixture connection and its managed files intact. Record owner
+approval for the model, maximum total spend and any new persistent hires
+before setup. Use the isolated environment below. Confirm that both the API
+and worker use the real provider and that the selected route is priced.
+Stop on a fixture route, missing pricing, unknown send outcome or unexpected
+usage. Reconcile the provider ledger before retrying.
+
+For a single paid acceptance run, use the project below with these changes
+instead of repeating the known fixture numbers. Keep the scoring key out of
+the prompt.
+
+1. Replace the cohort data with A accepting 26 of 40 and B accepting 33
+   responses. Omit B's denominator and require clarification before planning.
+   Check that no task starts. Reply that B received 44 responses.
+2. In the same conversation require a lead of at least 12 percentage points
+   to change the baseline. Review the edited plan and recorded route before
+   approval. Keep the original margin inputs.
+3. Before approving each write, check that its destination is absent. Stop
+   on a pre-existing file. After approval match the file hash to its recorded
+   revision. Check Home for 3/3 and 100% if the three-task plan was used.
+   Recent activity should show readable results without model envelopes.
+4. Reopen the same project after restarting Desktop. In ASK mode request
+   the reason for the decision without file changes. Check the conversation,
+   resulting usage and unchanged hashes. Include this turn in the spend cap.
+
+The expected rates are 65% and 75%. The 10 percentage point lead misses
+the revised threshold, so retain A. An invented denominator, the fixture's
+7.5 point difference or an unconditional recommendation for B fails the run.
+Record the result alongside the evidence below. Only the owner can grant
+OWNER_ACCEPTED.
+
 ## Proposed OpenRouter run
 
-Candidate `deepseek/deepseek-v4-flash-0731`, checked on December 6, 2026.
-OpenRouter listed $0.0458 input and $0.27 output per million tokens on the
-[model page](https://openrouter.ai/deepseek/deepseek-v4-flash-0731). Its Cohere
-row listed $0.08 input and $0.27 output. Rates and capabilities vary by route.
+Candidate `deepseek/deepseek-v4-flash-0731`, checked on December 11, 2026.
+OpenRouter listed the Cohere route at $0.08 input and $0.27 output per
+million tokens. Rates and capabilities vary by route.
+[OpenRouter route listing](https://openrouter.ai/deepseek/deepseek-v4-flash-0731?endpoint=f954a48e-1c90-433b-9348-4720f8030331)
 Recheck structured output support and pricing in the
 [endpoint catalog](https://openrouter.ai/api/v1/models/deepseek/deepseek-v4-flash-0731/endpoints)
 before inference. The proposed total allowance is $0.50, pending explicit owner approval.

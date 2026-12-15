@@ -281,6 +281,22 @@ Provider-side failures use one additional additive code (Stage 3):
 It MUST NOT be confused with user-facing `unauthorized` (user login/session).
 Recorded as amendment v1.2 below.
 
+Team Lead intake, planning, finalization and conversations return HTTP `502`
+with a safe message when an upstream provider fails to complete a request.
+HTTP `503` with `provider_not_configured` means Fluxus cannot select a usable
+provider configuration. Provider credential rejection retains the existing
+`provider_auth_error` mapping. HTTP `500` remains the application error for
+internal failures such as a failed plan or report transaction.
+
+`GET /api/v1/businesses/{business_id}/conversation` reads the current user's
+dialogue. `POST` appends one user and model turn with `expectedVersion`.
+Use `projectId` for a project or `architect=true` for a private business
+proposal funded by a business the caller owns. An omitted project selects
+the private intake dialogue. Project plan creation adopts that dialogue
+within the plan transaction. Turns are metered as `conversation` and have
+no execution effects. Business proposals are editable drafts and use the
+existing explicit business creation action for confirmation.
+
 ### Managed project run attempts (v1.28)
 
 The scoped run GET and its control responses include `activeAttempts`. Each item has
@@ -408,3 +424,11 @@ SaaS without reshaping `businessId` scoping:
 | 2026-11-08 | v1.25 | Stage 18.1 F-I1 corrective: add owner-only `POST .../{reservation_id}/confirm-no-charge` (CSRF; exact task/attempt/generation scope including the NULL branch, `attestation: true`, required non-empty trimmed evidence max 2000, optional currency must match; no provider call, no `UsageRecord`, no artificial zero-cost charge). A no-charge CAS-transitions `ambiguous → released` with reason `manual_no_charge` and appends one `usage_reconciliations` row (`outcome: no_charge`, `usage_record_id: NULL`, `amount: 0`, `cost_source: none`, empty provider/model, zero tokens, `attested: true`). The released hold stops counting as pending exposure, restoring budget headroom by exactly its amount; historical `unknown`/`estimated` ledger rows remain unchanged and are not themselves monetary budget components. Also fixes the zero-cost manual-charge path: `_ledger_key` now accepts the exact-scope historical zero-cost `estimated`/`tariff` canonical row (in addition to an `unknown` NULL-cost row), preserving it and writing the confirmed correction under `usage:reconcile:{reservation_id}:charge`. Migration 0012 makes `usage_record_id` nullable, adds the `no_charge` outcome and conditional charged/no-charge CHECKs, preserves the UNIQUE reservation/usage-record constraints, and refuses downgrade while no-charge audit rows or `released`/`manual_no_charge` reservations exist. Additive `ConfirmNoCharge*` shapes only; existing shapes, codes and wire `v1` unchanged |
 | 2026-11-18 | v1.26 | Stage 19 Agent Capability Engine: task execution optionally resolves a bounded capability profile from the agent's EXISTING `tools` / `permissions` columns (deterministic normalized aliases; `permissions.denied` revokes; empty profile keeps the exact legacy one-call path). Six host-executed capabilities (`business.context`, `project.tasks`, `task.result`, `knowledge.search` read-only; `approvals.request`, `task.delegate` create real pending approvals/gated child tasks). The model only requests `tool_requests` in structured output; the host validates grant + JSON-schema arguments, proves the live task lease (`owned_now`), runs each call in its own savepoint/transaction, audits every outcome to Activity, and feeds only bounded results back (bounded provider calls and per-turn requests; writes first-attempt-only and rate-limited). Loop reservations cover every permitted turn and output bound; aggregated usage settles as one ledger row (`reported` only when every call reported), and a failure after a successful turn records an estimated charge rather than releasing the hold. `task_llm_result` gains additive `capabilities` (`enabled`, `llmCalls`, `limitReached`, bounded per-call trace) and additive read-only `GET /api/v1/businesses/{business_id}/agents/{agent_id}/capabilities` (`AgentCapabilitiesResponse`; unknown agent uniform 404). New `AgentCapability*` shapes only; existing shapes, codes and wire `v1` unchanged |
 | 2026-11-19 | v1.27 | Stage 19 external integrations (Gmail first): six provider capabilities (`gmail.messages.list`/`get`, `gmail.threads.get`, `gmail.labels.list` read-only with `gmail.readonly`; `gmail.drafts.create`/`gmail.messages.send` with `gmail.compose`) registered into the same capability engine, so grants, JSON-schema validation, lease, audit and usage accounting are unchanged. Write capabilities never call Gmail: they create a real pending approval + encrypted `integration_actions` row; only the existing approval decision hook executes them (`pending → executing → succeeded/failed/unknown`, ambiguous send outcomes are `unknown` and never retried; rejected approvals never execute). Additive owner-only `POST .../integrations/{provider}/connect` (PKCE + single-use hashed state, `includeWrites` default false) and `DELETE .../integrations/{connection_id}` (best-effort external revoke + local credential wipe), member reads `GET .../integrations/providers`, `GET .../integrations`, `GET .../integrations/{connection_id}`, and the browser `GET /api/v1/integrations/oauth/callback`. Migration 0013 adds `integration_connections`/`integration_oauth_states`/`integration_actions`; tokens, PKCE verifiers and action payloads are Fernet-encrypted and never appear on the wire. New `Integration*` shapes only; existing shapes, codes and wire `v1` unchanged |
+
+## Conversational brief routing
+
+For `POST /api/v1/businesses/{business_id}/briefs`, a business owner may
+pass `connectionId` and an optional `model` with `conversationVersion`.
+The API resolves the connection inside the current business and retains
+the route for questions, brief summary, and plan generation. Existing
+briefs and requests without an explicit route use the business default.

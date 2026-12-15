@@ -12,6 +12,8 @@ plan save, execution claim) via `AgentDisabledError` → 422
 `agent_disabled`; in-flight runs and stored history are never rewritten.
 """
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -21,12 +23,14 @@ from app.api.v1.reads import _agent_response
 from app.api.v1.schemas import (
     AgentCapabilitiesResponse,
     AgentCapabilityResponse,
+    AgentProfileWrite,
     AgentResponse,
 )
 from app.capabilities.registry import CAPABILITIES, normalize_grant, resolve_grants
 from app.capabilities.runtime import OPERATIONS, retire_operations
 from app.core.auth import check_client_contract
 from app.core.identity import Identity, require_business, require_business_owner
+from app.persistence.exceptions import new_id
 from app.persistence.models.agent import Agent
 from app.persistence.models.runtime_operation import RuntimeOperation
 from app.persistence.models.task import Task
@@ -35,6 +39,7 @@ from app.persistence.repositories.concrete import (
     AgentRepository,
     UserRepository,
 )
+from app.persistence.repositories.usage import BudgetReservationRepository
 
 router = APIRouter()
 _agents = AgentRepository()
@@ -50,7 +55,60 @@ _CAPABILITIES_PATH = "/businesses/{business_id}/agents/{agent_id}/capabilities"
 
 
 class WorkspaceGrantUpdate(BaseModel):
-    workspace: list[str] = Field(max_length=len(OPERATIONS))
+    workspace: list[str] | None = Field(default=None, max_length=len(OPERATIONS))
+    knowledge_access: bool | None = Field(default=None, alias="knowledgeAccess")
+    prerequisite_access: bool | None = Field(default=None, alias="prerequisiteAccess")
+    ai_budget: Decimal | None = Field(
+        default=None, alias="aiBudget", ge=0, max_digits=12, decimal_places=2
+    )
+
+
+@router.post(
+    "/businesses/{business_id}/agents",
+    response_model=AgentResponse,
+    status_code=201,
+    dependencies=_GUARD,
+)
+async def create_agent(
+    business_id: str,
+    request: Request,
+    body: AgentProfileWrite,
+    owner: Identity = Depends(require_business_owner),  # noqa: B008
+) -> AgentResponse:
+    async with _factory(request)() as session, session.begin():
+        agent = await _agents.create(session, business_id, {
+            "id": new_id(), "name": body.name, "role": body.role,
+            "responsibilities": body.instructions.splitlines(),
+        })
+        await _activity.append(session, business_id, {
+            "agent_name": body.name, "kind": "system", "text": "Agent added to the business.",
+        })
+        return _agent_response(agent, _settings(request).contract_version)
+
+
+@router.patch(
+    "/businesses/{business_id}/agents/{agent_id}",
+    response_model=AgentResponse,
+    dependencies=_GUARD,
+)
+async def update_agent_profile(
+    business_id: str,
+    agent_id: str,
+    request: Request,
+    body: AgentProfileWrite,
+    owner: Identity = Depends(require_business_owner),  # noqa: B008
+) -> AgentResponse:
+    async with _factory(request)() as session, session.begin():
+        agent = await session.scalar(
+            select(Agent).where(Agent.business_id == business_id, Agent.id == agent_id)
+            .with_for_update(key_share=True)
+        )
+        if agent is None:
+            raise HTTPException(status_code=404, detail="Agent not found in scope.")
+        agent.name = body.name
+        agent.role = body.role
+        agent.responsibilities = body.instructions.splitlines()
+        return _agent_response(agent, _settings(request).contract_version)
 
 
 async def _retire_agent_operations(session, business, agent_id, capabilities):
@@ -126,7 +184,7 @@ async def disable_agent(
     return await _set_active(business_id, agent_id, False, identity, request)
 
 
-def _capability_view(agent, settings, owner):
+async def _capability_view(session, agent, settings, owner):
     def view(spec):
         return AgentCapabilityResponse(
             id=spec.id,
@@ -141,6 +199,9 @@ def _capability_view(agent, settings, owner):
         if settings.execution_capabilities_enabled
         else []
     )
+    confirmed, estimated, unsettled = await BudgetReservationRepository().agent_exposure(
+        session, agent.business_id, agent.id
+    )
     return AgentCapabilitiesResponse(
         agentId=agent.id,
         enabled=bool(specs),
@@ -149,6 +210,13 @@ def _capability_view(agent, settings, owner):
         workspaceOptions=[view(spec) for spec in CAPABILITIES if spec.id in OPERATIONS]
         if owner and settings.execution_capabilities_enabled
         else [],
+        canEdit=owner,
+        knowledgeAccess=any(spec.id == "knowledge.search" for spec in specs),
+        prerequisiteAccess=any(spec.id == "task.result" for spec in specs),
+        aiBudget=agent.ai_budget,
+        confirmedAiCost=confirmed,
+        estimatedAiCost=estimated,
+        unsettledAiCost=unsettled,
         contract=settings.contract_version,
     )
 
@@ -174,7 +242,9 @@ async def get_agent_capabilities(
         agent = await _agents.get(session, business_id, agent_id)
         if agent is None:
             raise HTTPException(status_code=404, detail="Agent not found in scope.")
-        return _capability_view(agent, settings, business_id in identity.owner_business_ids)
+        return await _capability_view(
+            session, agent, settings, business_id in identity.owner_business_ids
+        )
 
 
 @router.patch(_CAPABILITIES_PATH, response_model=AgentCapabilitiesResponse, dependencies=_GUARD)
@@ -186,12 +256,20 @@ async def update_workspace_grants(
     identity: Identity = Depends(require_business_owner),  # noqa: B008 - FastAPI idiom
 ) -> AgentCapabilitiesResponse:
     settings = _settings(request)
-    grants = set(body.workspace)
+    grants = set(body.workspace or ())
     if not grants <= OPERATIONS:
         raise HTTPException(422, "Only Local Runtime workspace capabilities can be changed here.")
-    if not settings.execution_capabilities_enabled:
+    mutable = set(OPERATIONS) if body.workspace is not None else set()
+    for capability, allowed in (
+        ("knowledge.search", body.knowledge_access), ("task.result", body.prerequisite_access)
+    ):
+        if allowed is not None:
+            mutable.add(capability)
+            if allowed:
+                grants.add(capability)
+    if mutable and not settings.execution_capabilities_enabled:
         raise HTTPException(409, "Execution capabilities are disabled.")
-    normalized = {normalize_grant(value) for value in OPERATIONS}
+    normalized = {normalize_grant(value) for value in mutable}
     async with _factory(request)() as session, session.begin():
         agent = await session.scalar(
             select(Agent)
@@ -213,11 +291,12 @@ async def update_workspace_grants(
             for value in denied
             if not isinstance(value, str) or normalize_grant(value) not in normalized
         ]
-        permissions["denied"] = [*denied, *sorted(OPERATIONS - grants)]
+        if mutable:
+            permissions["denied"] = [*denied, *sorted(mutable - grants)]
         tools.extend(sorted(grants))
         if tools != agent.tools or permissions != agent.permissions:
             previous = {spec.id for spec in resolve_grants(agent.tools, agent.permissions)}
-            removed = (previous & OPERATIONS) - grants
+            removed = (previous & mutable & OPERATIONS) - grants
             if removed:
                 await _retire_agent_operations(session, business_id, agent_id, removed)
             agent.tools = tools
@@ -228,7 +307,15 @@ async def update_workspace_grants(
                 {
                     "agent_name": identity.user_id,
                     "kind": "system",
-                    "text": f"Workspace grants updated for agent {agent_id}.",
+                    "text": f"Execution grants updated for agent {agent_id}.",
                 },
             )
-        return _capability_view(agent, settings, True)
+        if "ai_budget" in body.model_fields_set and body.ai_budget != agent.ai_budget:
+            agent.ai_budget = body.ai_budget
+            await _activity.append(
+                session, business_id, {
+                    "agent_name": identity.user_id, "kind": "system",
+                    "text": f"AI budget updated for agent {agent_id}.",
+                }
+            )
+        return await _capability_view(session, agent, settings, True)

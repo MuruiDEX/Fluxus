@@ -110,9 +110,9 @@ FINAL_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "required": ["category", "title", "body"],
                 "properties": {
-                    "category": {"type": "string"},
-                    "title": {"type": "string"},
-                    "body": {"type": "string"},
+                    "category": {"type": "string", "enum": _BRAIN_CATEGORIES},
+                    "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
+                    "body": {"type": "string", "maxLength": MAX_LEARNING_CHARS},
                 },
             },
         },
@@ -281,13 +281,25 @@ async def generate_finalization(
     meter: "TeamLeadMeter | None" = None,
 ) -> dict:
     """Ask the Team Lead for the final report + learnings; raise on exhaustion."""
-    from app.teamlead.prompts import build_final_system_prompt, build_final_user_prompt
+    from app.teamlead.prompts import (
+        build_final_system_prompt,
+        build_final_user_prompt,
+        generation_options,
+    )
 
     last_violations: list[str] = ["no generation attempted"]
-    for generation in range(max(1, max_generations)):
+
+    truncated = False
+    for generation in range(min(2, max(1, max_generations))):
+        cap, metadata, guidance = generation_options(
+            settings, "brief_finalize", generation, truncated
+        )
         request = LlmRequest(
             messages=[
-                LlmMessage(role="system", content=build_final_system_prompt()),
+                LlmMessage(
+                    role="system",
+                    content=build_final_system_prompt() + guidance,
+                ),
                 LlmMessage(
                     role="user",
                     content=build_final_user_prompt(facts),
@@ -296,7 +308,8 @@ async def generate_finalization(
             model=getattr(provider, "_default_model", "mock"),
             # An explicit output cap: it is sent to the provider AND is the
             # bound the budget reservation is priced from (Stage 18 S1).
-            max_tokens=settings.team_lead_max_tokens,
+            max_tokens=cap,
+            metadata=metadata,
             temperature=None,
             structured=StructuredOutput(mode="json_schema", schema=dict(FINAL_SCHEMA)),
             timeout_s=settings.llm_timeout_s,
@@ -311,6 +324,7 @@ async def generate_finalization(
             else:
                 response = await provider.complete(request)
         except BadResponseError as exc:
+            truncated = exc.truncated
             last_violations = [str(exc)]
             continue
         data = response.data if isinstance(response.data, dict) else None

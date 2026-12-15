@@ -27,8 +27,10 @@ therefore no `guaranteed` reservation.
 
 import asyncio
 import json
+from collections.abc import Callable
 from decimal import Decimal
 
+from anyio import CancelScope
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -134,6 +136,34 @@ def _input_bound(request: LlmRequest) -> int:
     return pricing.estimate_input_token_bound(*parts, message_count=len(request.messages))
 
 
+async def _stream_reply(
+    provider, request, on_delta: Callable[[str], None], ids: set[str]
+) -> LlmResponse:
+    # Bound the displayed answer, but drain the provider's terminal usage frame.
+    text = ""
+    final = None
+    async for chunk in provider.stream(request):
+        if chunk.provider_request_id:
+            ids.add(chunk.provider_request_id)
+        if final is not None:
+            raise BadResponseError("Unexpected event after stream completion.")
+        part = chunk.delta[: 4000 - len(text)]
+        text += part
+        if chunk.done:
+            final = chunk
+        elif part:
+            on_delta(part)
+    if final is None:
+        raise BadResponseError("Provider stream was interrupted.")
+    return LlmResponse(
+        text=text,
+        model=request.model,
+        usage=final.usage,
+        attempts=final.attempts,
+        provider_request_id=final.provider_request_id,
+    )
+
+
 class TeamLeadMeter:
     """Per-request metering scope for one Team Lead operation."""
 
@@ -157,7 +187,12 @@ class TeamLeadMeter:
         self.agent_id = agent_id
 
     async def complete(
-        self, provider: LlmProvider, request: LlmRequest, *, generation: int
+        self,
+        provider: LlmProvider,
+        request: LlmRequest,
+        *,
+        generation: int,
+        on_delta: Callable[[str], None] | None = None,
     ) -> LlmResponse:
         provider_name = getattr(provider, "name", "unknown")
         model_name = getattr(provider, "_default_model", None) or request.model or "mock"
@@ -172,13 +207,61 @@ class TeamLeadMeter:
         reservation_id, reservation_key = await self._reserve(
             provider_name, model_name, input_bound, max_output, attempt_key
         )
+        ids: set[str] = set()
         try:
-            response = await provider.complete(request)
+            response = (
+                await _stream_reply(provider, request, on_delta, ids)
+                if on_delta is not None
+                else await provider.complete(request)
+            )
         except asyncio.CancelledError:
-            # Outcome unknown: fail closed, keep any hold counted, re-raise.
-            await self._settle_ambiguous(reservation_id, "cancelled")
+            # No second generation. Never release an unverified cancellation.
+            with CancelScope(shield=True):
+                lookup = getattr(provider, "cancelled_receipt", None)
+                generation_id = next(iter(ids)) if len(ids) == 1 else None
+                receipt = (
+                    await lookup(generation_id)
+                    if provider_name == "openrouter" and lookup and generation_id
+                    else None
+                )
+                if receipt is None:
+                    reason = "cancelled"
+                    if (
+                        generation_id
+                        and generation_id.startswith("gen-")
+                        and len(generation_id) <= 180
+                        and generation_id.isascii()
+                        and generation_id.replace("-", "").isalnum()
+                    ):
+                        reason += ":" + generation_id
+                    await self._settle_ambiguous(reservation_id, reason)
+                else:
+                    await self._settle_success(
+                        reservation_id,
+                        reservation_key,
+                        attempt_key,
+                        provider_name,
+                        model_name,
+                        input_bound,
+                        max_output,
+                        receipt,
+                        generation,
+                    )
             raise
-        except BadResponseError:
+        except BadResponseError as exc:
+            if exc.receipt is not None and exc.receipt.usage.reported:
+                await self._settle_success(
+                    reservation_id,
+                    reservation_key,
+                    attempt_key,
+                    provider_name,
+                    model_name,
+                    input_bound,
+                    max_output,
+                    exc.receipt,
+                    generation,
+                )
+                raise
             # Post-send: the provider answered but the body was unusable.
             await self._settle_post_send(
                 reservation_id,

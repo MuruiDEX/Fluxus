@@ -26,7 +26,7 @@ function ProjectGrid({ projects, agents }: { projects: Project[]; agents: Agent[
                 <p className="mt-0.5 line-clamp-2 text-[12.5px] text-ink-500">{p.goal}</p>
               </div>
               <Badge tone={PROJECT_STATUS_BADGE_TONE[status.tone]} className="shrink-0">
-                {status.label}
+                {p.archived ? "Archived" : status.label}
               </Badge>
             </div>
             <div className="mt-3 flex items-center gap-2">
@@ -119,7 +119,15 @@ function LiveProjectsView({ businessId }: { businessId: string }) {
           </p>
         </Card>
       ) : (
-        <ProjectGrid projects={projects} agents={agents} />
+        <>
+          <ProjectGrid projects={projects.filter((project) => !project.archived)} agents={agents} />
+          {projects.some((project) => project.archived) && (
+            <details className="mt-4 space-y-3">
+              <summary className="cursor-pointer font-semibold text-fg">Archived projects</summary>
+              <ProjectGrid projects={projects.filter((project) => project.archived)} agents={agents} />
+            </details>
+          )}
+        </>
       )}
     </>
   );

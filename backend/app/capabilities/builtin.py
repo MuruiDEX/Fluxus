@@ -232,6 +232,8 @@ async def knowledge_search(ctx: CapabilityContext, arguments: dict[str, Any]) ->
             "category": entry.category,
             "title": text_limit(entry.title, 300),
             "body": text_limit(entry.body or "", _MAX_KNOWLEDGE_BODY),
+            "source_project_id": entry.source_project_id,
+            "source_brief_id": entry.source_brief_id,
         }
         for _, _, entry in scored[:limit]
     ]

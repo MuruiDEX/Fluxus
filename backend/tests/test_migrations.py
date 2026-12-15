@@ -12,7 +12,7 @@ from sqlalchemy import inspect, text
 
 from alembic import command
 from app.persistence.engine import create_engine_from_url, session_factory
-from tests.factories import BIZ, make_project, make_task
+from tests.factories import BIZ, make_task
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -139,7 +139,12 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
                 "VALUES ('ag_1', :biz, 'Agent', 'Tester', '[]', '[]', '{}', 'available', "
                 "0, '{}', true, 200)"
             ), {"biz": BIZ})
-            await make_project(session)
+            await session.execute(text(
+                "INSERT INTO projects (id, business_id, title, goal, status, progress, "
+                "budget, ai_budget, ai_spent, allow_unpriced_ai, deadline, team_ids, milestones) "
+                "VALUES ('proj_1', :biz, 'Legacy project', '', 'planning', 0, "
+                "0, 0, 0, false, '', '[]', '[]')"
+            ), {"biz": BIZ})
         command.upgrade(cfg, "0019_run_extra_slots")
         async with engine.begin() as conn:
             await conn.execute(text(
@@ -156,8 +161,13 @@ async def test_upgrade_downgrade_cycle(mig_db_url: str, monkeypatch: pytest.Monk
             assert await conn.scalar(text("SELECT count(*) FROM projects")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM project_runs")) == 0
             assert await conn.scalar(text("SELECT count(*) FROM execution_events")) == 0
+            assert await conn.scalar(text("SELECT archived FROM projects")) is False
+            assert await conn.scalar(text("SELECT ai_budget FROM agents")) is None
         columns = await _column_names(mig_db_url, "budget_reservations")
-        assert {"attempt_end", "attempt_ended_at"} <= columns
+        assert {"attempt_end", "attempt_ended_at", "agent_id"} <= columns
+        assert {"cycle", "previous_brief_id", "cycle_task_ids"} <= await _column_names(
+            mig_db_url, "briefs"
+        )
         command.downgrade(cfg, "0017_parallel_slot")
         assert "attempt_end" not in await _column_names(mig_db_url, "budget_reservations")
         command.upgrade(cfg, "head")

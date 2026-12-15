@@ -98,6 +98,23 @@ function createWorkspaces(profile) {
     return mkdirWithin(profile, ["workspaces", ids.business, "projects", ids.project]);
   }
 
+  async function locate(identity) {
+    const ids = keys(identity);
+    const directory = path.join(profile, "workspaces", ids.business, "projects", ids.project);
+    try {
+      await checked(directory);
+      for (const section of SECTIONS) {
+        if (!(await checked(path.join(directory, section))).isDirectory()) {
+          throw new Error("This workspace path is occupied.");
+        }
+      }
+      return directory;
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
   async function ensure(identity) {
     const directory = await root(identity);
     for (const section of SECTIONS) {
@@ -291,7 +308,7 @@ function createWorkspaces(profile) {
   }
 
   return {
-    connect, ensure, list, preview, usage, create, recoverCreate, renameFile, target, checked, empty,
+    connect, ensure, locate, list, preview, usage, create, recoverCreate, renameFile, target, checked, empty,
     snapshot, applyText,
   };
 }

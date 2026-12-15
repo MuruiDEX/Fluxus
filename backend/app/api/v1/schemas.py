@@ -8,15 +8,75 @@ Stage 7.0 adds read shapes for the entities §1 already froze — same rules.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+
+from app.persistence.base import ID_LEN
+from app.persistence.repositories.base import charge_text
+
+Charge = Annotated[Decimal, PlainSerializer(charge_text, return_type=str, when_used="json")]
 
 
 class Contracted(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     contract: str = "v1"
+
+
+DialogueId = Annotated[str, Field(min_length=1, max_length=ID_LEN)]
+DialogueReference = Annotated[str, Field(min_length=1, max_length=240)]
+
+
+class DialogueContext(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    instructions: str = Field(default="", max_length=600)
+    industry: str = Field(default="", max_length=120)
+    businessType: str = Field(default="", max_length=80)
+    importIntent: str = Field(default="", max_length=240)
+    brainIds: list[DialogueId] = Field(default_factory=list, max_length=3)
+    taskIds: list[DialogueId] = Field(default_factory=list, max_length=3)
+    agentIds: list[DialogueId] = Field(default_factory=list, max_length=5)
+    files: list[DialogueReference] = Field(default_factory=list, max_length=5)
+
+
+class BusinessProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=200)
+    industry: str = Field(max_length=120)
+    context: str = Field(max_length=2000)
+    team: list[DialogueReference] = Field(max_length=5)
+    workspace: str = Field(max_length=500)
+
+
+class AgentProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=200)
+    role: str = Field(min_length=1, max_length=200)
+    instructions: str = Field(min_length=1, max_length=900)
+    responsibilities: list[DialogueReference] = Field(min_length=1, max_length=5)
+    capabilities: list[Literal[
+        "workspace.list", "workspace.read", "workspace.search", "workspace.create",
+        "workspace.edit", "workspace.diff", "task.result", "knowledge.search"
+    ]] = Field(max_length=8)
+    budget: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+    model: str | None = None
+    agent: AgentProposal | None = None
+    createdAgentId: str | None = None
+    attachmentName: str | None = None
+
+
+class ConversationResponse(Contracted):
+    id: str | None = None
+    version: int = 0
+    messages: list[ConversationMessage] = Field(default_factory=list)
+    context: DialogueContext = Field(default_factory=DialogueContext)
+    proposal: BusinessProposal | None = None
 
 
 ObservationKind = Literal[
@@ -57,7 +117,7 @@ class ObservationAttempt(BaseModel):
     generation: int
     admitted_at: datetime | None = Field(default=None, alias="admittedAt")
     reservation_status: str | None = Field(default=None, alias="reservationStatus")
-    confirmed_cost: Decimal | None = Field(default=None, alias="confirmedCost")
+    confirmed_cost: Charge | None = Field(default=None, alias="confirmedCost")
     currency: str | None = None
 
 
@@ -146,7 +206,8 @@ class TaskResponse(Contracted):
     # Contract §1 always required dependsOn; the read API omitted it until
     # amendment v1.10. Additive optional field — wire stays v1.
     depends_on: list[str] = Field(default_factory=list, alias="dependsOn")
-    cost_accrued: Decimal = Field(alias="costAccrued")
+    acceptance: dict | None = None
+    cost_accrued: Charge = Field(alias="costAccrued")
     eta_minutes: int = Field(alias="etaMinutes")
     summary: str
     attempts: int | None = None
@@ -205,6 +266,7 @@ class BusinessResponse(Contracted):
     name: str
     tagline: str = ""
     industry: str = ""
+    context: str | None = None
     location: str = ""
     owner_name: str = Field(default="", alias="ownerName")
     health_score: int = Field(default=0, alias="healthScore")
@@ -224,9 +286,10 @@ class ProjectResponse(Contracted):
     goal: str = ""
     status: str
     progress: int
+    archived: bool = False
     budget: Decimal
     ai_budget: Decimal = Field(alias="aiBudget")
-    ai_spent: Decimal = Field(alias="aiSpent")
+    ai_spent: Charge = Field(alias="aiSpent")
     deadline: str = ""
     team_ids: list = Field(default_factory=list, alias="teamIds")
     milestones: list = Field(default_factory=list)
@@ -267,6 +330,13 @@ class AgentCapabilitiesResponse(Contracted):
     workspace_options: list[AgentCapabilityResponse] = Field(
         default_factory=list, alias="workspaceOptions"
     )
+    can_edit: bool = Field(default=False, alias="canEdit")
+    knowledge_access: bool = Field(default=False, alias="knowledgeAccess")
+    prerequisite_access: bool = Field(default=False, alias="prerequisiteAccess")
+    ai_budget: Decimal | None = Field(default=None, alias="aiBudget")
+    confirmed_ai_cost: Decimal = Field(default=Decimal(0), alias="confirmedAiCost")
+    estimated_ai_cost: Decimal = Field(default=Decimal(0), alias="estimatedAiCost")
+    unsettled_ai_cost: Decimal = Field(default=Decimal(0), alias="unsettledAiCost")
 
 
 class IntegrationCapabilityResponse(BaseModel):
@@ -448,7 +518,8 @@ class UsageItemResponse(BaseModel):
     total_tokens: int = Field(default=0, alias="totalTokens")
     cached_tokens: int | None = Field(default=None, alias="cachedTokens")
     reasoning_tokens: int | None = Field(default=None, alias="reasoningTokens")
-    cost_amount: Decimal | None = Field(default=None, alias="costAmount")
+    generations: list[dict] | None = None
+    cost_amount: Charge | None = Field(default=None, alias="costAmount")
     currency: str = "USD"
     cost_source: str = Field(alias="costSource")
     usage_status: str = Field(alias="usageStatus")
@@ -470,14 +541,14 @@ class UsageCallKindSummary(BaseModel):
     """Per-call-kind money breakdown (Stage 16.1). Confirmed and estimated stay
     apart; `unknownCount` counts unpriceable rows (never reported as cost)."""
 
-    confirmed_cost: Decimal = Field(default=Decimal("0"), alias="confirmedCost")
-    estimated_cost: Decimal = Field(default=Decimal("0"), alias="estimatedCost")
+    confirmed_cost: Charge = Field(default=Decimal("0"), alias="confirmedCost")
+    estimated_cost: Charge = Field(default=Decimal("0"), alias="estimatedCost")
     unknown_count: int = Field(default=0, alias="unknownCount")
 
 
 class UsageSummary(BaseModel):
-    confirmed_cost: Decimal = Field(default=Decimal("0"), alias="confirmedCost")
-    estimated_cost: Decimal = Field(default=Decimal("0"), alias="estimatedCost")
+    confirmed_cost: Charge = Field(default=Decimal("0"), alias="confirmedCost")
+    estimated_cost: Charge = Field(default=Decimal("0"), alias="estimatedCost")
     unknown_count: int = Field(default=0, alias="unknownCount")
     by_call_kind: dict[str, UsageCallKindSummary] = Field(default_factory=dict, alias="byCallKind")
     reservations: UsageReservationSummary = Field(default_factory=UsageReservationSummary)
@@ -576,8 +647,8 @@ class ConfirmChargeResponse(Contracted):
     provider_request_id: str | None = Field(default=None, alias="providerRequestId")
     actor_email: str = Field(alias="actorEmail")
     reconciled_at: str = Field(alias="reconciledAt")
-    task_cost: Decimal = Field(alias="taskCost")
-    project_spend: Decimal = Field(alias="projectSpend")
+    task_cost: Charge = Field(alias="taskCost")
+    project_spend: Charge = Field(alias="projectSpend")
 
 
 class ConfirmNoChargeRequest(BaseModel):
@@ -614,8 +685,8 @@ class ConfirmNoChargeResponse(Contracted):
     evidence: str
     actor_email: str = Field(alias="actorEmail")
     resolved_at: str = Field(alias="resolvedAt")
-    task_cost: Decimal = Field(alias="taskCost")
-    project_spend: Decimal = Field(alias="projectSpend")
+    task_cost: Charge = Field(alias="taskCost")
+    project_spend: Charge = Field(alias="projectSpend")
 
 
 class DecisionResponse(Contracted):
@@ -672,6 +743,16 @@ class BusinessCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=200)
+    industry: str = Field(default="", max_length=120)
+    context: str = Field(default="", max_length=2000)
+
+
+class AgentProfileWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=200)
+    role: str = Field(min_length=1, max_length=200)
+    instructions: str = Field(default="", max_length=2000)
 
 
 class BusinessPatch(BaseModel):
@@ -685,6 +766,9 @@ class BusinessPatch(BaseModel):
 
     ai_budget: Decimal | None = Field(default=None, alias="aiBudget")
     allow_unpriced_ai: bool | None = Field(default=None, alias="allowUnpricedAi")
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    industry: str | None = Field(default=None, max_length=120)
+    context: str | None = Field(default=None, max_length=2000)
 
 
 class ProjectPatch(BaseModel):
@@ -697,6 +781,7 @@ class ProjectPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     goal: str | None = Field(default=None, max_length=2000)
     status: str | None = None
+    archived: bool | None = None
     budget: Decimal | None = None
     ai_budget: Decimal | None = Field(default=None, alias="aiBudget")
     deadline: str | None = Field(default=None, max_length=64)
@@ -761,6 +846,8 @@ class ProjectWorkflowResponse(Contracted):
     ] = "ready"
     message: str | None = None
     finalization: FinalizeResponse | None = None
+    previous_reports: list[FinalizeResponse] = Field(default_factory=list, alias="previousReports")
+    can_archive: bool = Field(default=False, alias="canArchive")
 
 
 class MarketplaceResponse(Contracted):

@@ -17,14 +17,17 @@ re-reads saved rows so clients resume after reload. Created tasks are never
 started here.
 """
 
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
+from app.api.v1.conversation_context import scoped_inputs
 from app.api.v1.executions import _factory, _settings, _task_responses
 from app.api.v1.reads import _approval_response, _project_response
 from app.api.v1.schemas import (
     BriefResponse,
+    DialogueContext,
     FinalizeResponse,
     PlanResponse,
     ProjectWorkflowResponse,
@@ -32,14 +35,26 @@ from app.api.v1.schemas import (
 from app.capabilities.registry import resolve_grants
 from app.capabilities.runtime import report_artifacts
 from app.core.auth import check_client_contract
-from app.core.identity import require_business
+from app.core.identity import Identity, require_business
+from app.execution.prompts import owner_requirements
 from app.integrations.repositories import IntegrationActionRepository
 from app.llm.base import create_provider
 from app.llm.connections import load_business_provider
-from app.llm.types import LlmConfigurationError, LlmError, ProviderAuthError, RateLimitedError
+from app.llm.types import (
+    LlmConfigurationError,
+    LlmError,
+    ProviderAuthError,
+    ProviderTimeoutError,
+    RateLimitedError,
+    TransientProviderError,
+)
+from app.persistence.base import ID_LEN
 from app.persistence.enums import IntegrationActionStatus, UsageCallKind
 from app.persistence.exceptions import AgentDisabledError, DanglingReferenceError, new_id
+from app.persistence.models.project_run import RunState
+from app.persistence.repositories.base import charge_text
 from app.persistence.repositories.concrete import (
+    ActivityRepository,
     AgentRepository,
     ApprovalRepository,
     BriefRepository,
@@ -53,8 +68,11 @@ from app.persistence.repositories.concrete import (
 from app.persistence.repositories.project_runs import (
     finalization_blocked,
     get_project_run,
+    has_working_task,
     lock_project_admission,
+    unresolved_task_hold,
 )
+from app.teamlead.conversation import project_scope, recent_dialogue, thread_query
 from app.teamlead.finalize import generate_finalization
 from app.teamlead.planning import generate_plan
 from app.teamlead.questions import BriefGenerationError, generate_questions
@@ -79,9 +97,68 @@ _finalizing = FinalizationRepository()
 
 _GUARD = [Depends(check_client_contract), Depends(require_business)]
 
+_PROVIDER_SETUP_MESSAGES = {
+    "connection_missing": "Add a connection or enable an existing one in Models & Providers "
+    "for this business, then assign it as the business default.",
+    "default_missing": "This business has no default AI provider. In Models & Providers, "
+    "choose Business default and Team Lead, select an enabled connection, and save model routing.",
+    "connection_unavailable": "The selected provider connection is unavailable for this business. "
+    "Choose an enabled connection in Models & Providers.",
+    "model_unpriced": "The selected model has no configured usage tariff. Choose a priced model "
+    "in Models & Providers or ask your administrator to configure a tariff.",
+    "credentials_unavailable": "Stored provider credentials are unavailable. Replace them "
+    "and test the connection in Models & Providers.",
+}
+
 
 class BriefCreate(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
+    project_id: str | None = Field(default=None, alias="projectId", max_length=ID_LEN)
+    conversation_version: int | None = Field(default=None, alias="conversationVersion", ge=1)
+    connection_id: str | None = Field(
+        default=None, alias="connectionId", min_length=1, max_length=ID_LEN
+    )
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+async def _continuation_target(session, business_id: str, project_id: str):
+    project = await _projects.get(session, business_id, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found in scope.")
+    if project.archived:
+        raise HTTPException(409, "Restore the archived project before continuing.")
+    brief = await _briefs.get_for_project(session, business_id, project_id)
+    run = await get_project_run(session, business_id, project_id)
+    if brief is None or brief.status != "completed" or (
+        run is not None and (run.state != RunState.COMPLETED or run.active_attempts())
+    ):
+        raise HTTPException(409, detail={
+            "code": "continuation_not_ready",
+            "message": "Finish and finalize the current run before planning more work.",
+        })
+    tasks = await _tasks.list_for_project(session, business_id, project_id, limit=None)
+    approvals = await _approvals.list_for_project(session, business_id, project_id, limit=None)
+    actions = await _integration_actions.report_facts(session, business_id, project_id)
+    if (
+        not tasks or any(task.status != "completed" for task in tasks)
+        or any(approval.status != "approved" for approval in approvals)
+        or any(action["status"] != "succeeded" for action in actions)
+        or await unresolved_task_hold(session, business_id, project_id) is not None
+    ):
+        raise HTTPException(
+            409, "Continuation requires settled tasks and approvals from the previous work."
+        )
+    return project, brief, run, tasks
+
+
+async def _require_draft_owner(session, brief, identity: Identity) -> None:
+    if not brief.conversation_id or brief.status in ("planned", "running", "completed"):
+        return
+    thread = await session.scalar(
+        thread_query(brief.business_id, identity.user_id, project_scope(brief.project_id))
+    )
+    if thread is None or thread.id != brief.conversation_id:
+        raise HTTPException(404, "Brief not found in scope.")
 
 
 class BriefAnswerItem(BaseModel):
@@ -108,10 +185,24 @@ def _brief_response(brief, contract: str) -> BriefResponse:
     )
 
 
-async def _team_lead_provider(factory, settings, business_id):
+def _brief_provider_route(brief, identity: Identity, business_id: str):
+    route = (brief.conversation_context or {}).get("provider_route")
+    if route and business_id not in identity.owner_business_ids:
+        raise HTTPException(403, "Business owner required to override the default model.")
+    return route
+
+
+async def _team_lead_provider(factory, settings, business_id, route=None):
+    if route and not settings.managed_providers_enabled:
+        raise HTTPException(409, "Managed model selection is unavailable.")
     if not settings.managed_providers_enabled:
         return create_provider(settings)
     async with factory() as session:
+        if route:
+            return await load_business_provider(
+                session, settings, business_id,
+                connection_id=route["connection_id"], model_override=route.get("model"),
+            )
         return await load_business_provider(session, settings, business_id)
 
 
@@ -120,14 +211,18 @@ def _provider_error_to_http(exc: LlmError) -> HTTPException:
     if isinstance(exc, LlmConfigurationError):
         return HTTPException(status_code=503, detail={
             "code": "provider_not_configured",
-            "message": "AI provider unavailable. Check Models & Providers or contact support.",
+            "message": _PROVIDER_SETUP_MESSAGES.get(
+                exc.details.get("reason"),
+                "AI provider configuration is invalid. Check Models & Providers.",
+            ),
         })
     if isinstance(exc, ProviderAuthError):
         return HTTPException(
             status_code=500,
             detail={
                 "code": "provider_auth_error",
-                "message": "LLM provider rejected our credentials.",
+                "message": "The AI provider rejected the API key. Replace the credentials "
+                "and test the connection in Models & Providers.",
             },
         )
     if isinstance(exc, RateLimitedError):
@@ -138,6 +233,15 @@ def _provider_error_to_http(exc: LlmError) -> HTTPException:
         )
     if exc.details.get("status") == 402:
         return HTTPException(status_code=502, detail="Check the provider account balance.")
+    if isinstance(exc, ProviderTimeoutError):
+        return HTTPException(
+            status_code=502, detail="The AI provider timed out. Check the connection."
+        )
+    if isinstance(exc, TransientProviderError):
+        return HTTPException(
+            status_code=502, detail="Could not reach the AI provider or its service failed. "
+            "Check the connection in Models & Providers.",
+        )
     return HTTPException(status_code=502, detail="The AI provider did not complete the request.")
 
 
@@ -152,7 +256,10 @@ def _metering_error_to_http(exc: MeteringRefused) -> HTTPException:
     response_model=BriefResponse,
     dependencies=_GUARD,
 )
-async def create_brief(business_id: str, body: BriefCreate, request: Request):
+async def create_brief(
+    business_id: str, body: BriefCreate, request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008
+):
     settings = _settings(request)
     factory = _factory(request)
     goal = body.goal.strip()
@@ -161,13 +268,51 @@ async def create_brief(business_id: str, body: BriefCreate, request: Request):
             status_code=422,
             detail={"code": "validation_error", "message": "goal must be a non-empty string."},
         )
+    route = None
+    if body.model and not body.connection_id:
+        raise HTTPException(422, "Choose a connection for the model override.")
+    if body.connection_id:
+        if business_id not in identity.owner_business_ids:
+            raise HTTPException(403, "Business owner required to override the default model.")
+        if body.conversation_version is None:
+            raise HTTPException(422, "An explicit model route requires a saved conversation.")
+        route = {"connection_id": body.connection_id, "model": body.model}
     async with factory() as session:
         business = await _businesses.get(session, business_id, business_id)
+        conversation_id = None
+        conversation_context = None
+        questions_context = None
+        if body.conversation_version is not None:
+            thread = await session.scalar(
+                thread_query(business_id, identity.user_id, project_scope(body.project_id))
+            )
+            if thread is None or thread.version != body.conversation_version:
+                raise HTTPException(409, "Conversation changed. Refresh before drafting a brief.")
+            conversation_id = thread.id
+            conversation_context = {
+                "history": recent_dialogue(thread.messages),
+                "selection": thread.context,
+            }
+            if route:
+                conversation_context["provider_route"] = route
+            questions_context = {
+                "history": conversation_context["history"],
+                "references": await scoped_inputs(
+                    session, business_id, body.project_id,
+                    business_id in identity.owner_business_ids,
+                    DialogueContext.model_validate(thread.context),
+                    capabilities_enabled=settings.execution_capabilities_enabled,
+                ),
+            }
+        previous_brief_id = None
+        if body.project_id is not None:
+            _, previous, _, _ = await _continuation_target(session, business_id, body.project_id)
+            previous_brief_id = previous.id
     if business is None:
         # Membership implies existence; never assume it.
         raise HTTPException(status_code=404, detail="Business not found in scope.")
     try:
-        provider = await _team_lead_provider(factory, settings, business_id)
+        provider = await _team_lead_provider(factory, settings, business_id, route)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
     brief_id = new_id()
@@ -176,11 +321,13 @@ async def create_brief(business_id: str, body: BriefCreate, request: Request):
         settings,
         business_id=business_id,
         brief_id=brief_id,
+        project_id=body.project_id,
         call_kind=UsageCallKind.BRIEF_QUESTIONS.value,
     )
     try:
         questions = await generate_questions(
-            provider, settings, business.name, business.industry, goal, meter=meter
+            provider, settings, business.name, business.industry, goal,
+            business_context=business.planning_context, dialogue=questions_context, meter=meter,
         )
     except MeteringRefused as exc:
         raise _metering_error_to_http(exc) from exc
@@ -206,7 +353,10 @@ async def create_brief(business_id: str, body: BriefCreate, request: Request):
                     "questions": questions,
                     "answers": [],
                     "summary": None,
-                    "project_id": None,
+                    "project_id": body.project_id,
+                    "previous_brief_id": previous_brief_id,
+                    "conversation_id": conversation_id,
+                    "conversation_context": conversation_context,
                     "status": "questions_ready",
                 },
             )
@@ -218,7 +368,10 @@ async def create_brief(business_id: str, body: BriefCreate, request: Request):
     response_model=BriefResponse,
     dependencies=_GUARD,
 )
-async def read_brief(business_id: str, brief_id: str, request: Request):
+async def read_brief(
+    business_id: str, brief_id: str, request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008
+):
     settings = _settings(request)
     factory = _factory(request)
     async with factory() as session:
@@ -226,6 +379,7 @@ async def read_brief(business_id: str, brief_id: str, request: Request):
         if brief is None:
             # Uniform 404: never distinguish "missing" from "foreign scope".
             raise HTTPException(status_code=404, detail="Brief not found in scope.")
+        await _require_draft_owner(session, brief, identity)
         return _brief_response(brief, settings.contract_version)
 
 
@@ -234,7 +388,10 @@ async def read_brief(business_id: str, brief_id: str, request: Request):
     response_model=BriefResponse,
     dependencies=_GUARD,
 )
-async def submit_answers(business_id: str, brief_id: str, body: BriefAnswers, request: Request):
+async def submit_answers(
+    business_id: str, brief_id: str, body: BriefAnswers, request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008
+):
     settings = _settings(request)
     factory = _factory(request)
     async with factory() as session:
@@ -242,10 +399,17 @@ async def submit_answers(business_id: str, brief_id: str, body: BriefAnswers, re
         if brief is None:
             # Uniform 404: never distinguish "missing" from "foreign scope".
             raise HTTPException(status_code=404, detail="Brief not found in scope.")
+        await _require_draft_owner(session, brief, identity)
         stored_questions = list(brief.questions)
         stored_status = brief.status
         stored_answers = list(brief.answers)
+        route = _brief_provider_route(brief, identity, business_id)
         goal = brief.goal
+        project_id = brief.project_id
+        if brief.previous_brief_id and stored_status == "questions_ready":
+            _, previous, _, _ = await _continuation_target(session, business_id, project_id)
+            if previous.id != brief.previous_brief_id:
+                raise HTTPException(409, "A newer project cycle already exists.")
     normalized, violations = validate_answers(
         stored_questions, [a.model_dump() for a in body.answers]
     )
@@ -280,7 +444,7 @@ async def submit_answers(business_id: str, brief_id: str, body: BriefAnswers, re
             },
         )
     try:
-        provider = await _team_lead_provider(factory, settings, business_id)
+        provider = await _team_lead_provider(factory, settings, business_id, route)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
     meter = TeamLeadMeter(
@@ -288,6 +452,7 @@ async def submit_answers(business_id: str, brief_id: str, body: BriefAnswers, re
         settings,
         business_id=business_id,
         brief_id=brief_id,
+        project_id=project_id,
         call_kind=UsageCallKind.BRIEF_SUMMARY.value,
     )
     try:
@@ -352,8 +517,12 @@ async def _saved_plan(session, business_id: str, brief, contract: str) -> PlanRe
     project = await _projects.get(session, business_id, brief.project_id or "")
     if project is None:  # planned implies a project — anything else is corruption
         raise HTTPException(status_code=500, detail="Brief state unclear.")
-    tasks = await _tasks.list_for_project(session, business_id, project.id)
-    approvals = await _approvals.list_for_project(session, business_id, project.id)
+    tasks = await _tasks.list_for_project(session, business_id, project.id, limit=None)
+    approvals = await _approvals.list_for_project(session, business_id, project.id, limit=None)
+    if brief.cycle_task_ids is not None:
+        task_ids = set(brief.cycle_task_ids)
+        tasks = [task for task in tasks if task.id in task_ids]
+        approvals = [approval for approval in approvals if approval.gates_task_id in task_ids]
     return await _plan_response(session, business_id, brief.id, project, tasks, approvals, contract)
 
 
@@ -366,7 +535,10 @@ class _PlanRaceLost(Exception):
     response_model=PlanResponse,
     dependencies=_GUARD,
 )
-async def create_plan(business_id: str, brief_id: str, request: Request):
+async def create_plan(
+    business_id: str, brief_id: str, request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008
+):
     settings = _settings(request)
     factory = _factory(request)
     async with factory() as session:
@@ -374,7 +546,7 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
         if brief is None:
             # Uniform 404: never distinguish "missing" from "foreign scope".
             raise HTTPException(status_code=404, detail="Brief not found in scope.")
-        if brief.status == "planned":
+        if brief.status in ("planned", "completed"):
             # Idempotent repeat: the saved graph, no LLM call.
             return await _saved_plan(session, business_id, brief, settings.contract_version)
         if brief.status != "brief_ready":
@@ -386,10 +558,42 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
                 },
             )
         goal = brief.goal
+        project_id = brief.project_id
+        previous_brief_id = brief.previous_brief_id
+        if previous_brief_id:
+            _, previous, _, _ = await _continuation_target(session, business_id, project_id)
+            if previous.id != previous_brief_id:
+                raise HTTPException(409, "A newer project cycle already exists.")
         if not isinstance(brief.summary, dict):
             # brief_ready implies a summary — anything else is corruption.
             raise HTTPException(status_code=500, detail="Brief state unclear.")
-        summary = dict(brief.summary)
+        # A generated brief can disagree with the choices saved alongside it.
+        decisions = owner_requirements(brief)
+        del decisions["objective"]  # Supplied separately to generate_plan.
+        summary = {"owner_decisions": decisions}
+        conversation_id = brief.conversation_id
+        selection = {}
+        route = None
+        if conversation_id:
+            await _require_draft_owner(session, brief, identity)
+            snapshot = brief.conversation_context or {}
+            route = _brief_provider_route(brief, identity, business_id)
+            selection = snapshot.get("selection", {})
+            snapshot = {
+                "references": await scoped_inputs(
+                    session, business_id, project_id, business_id in identity.owner_business_ids,
+                    DialogueContext.model_validate(selection),
+                    capabilities_enabled=settings.execution_capabilities_enabled,
+                ),
+            }
+            summary["reviewed_dialogue_data"] = snapshot
+        business = await _businesses.get(session, business_id, business_id)
+        if business and business.planning_context:
+            context = summary.get("context")
+            summary["context"] = [
+                *(context if isinstance(context, list) else []),
+                f"Owner-provided business background: {business.planning_context[:2000]}",
+            ]
         roster = [
             {
                 "id": a.id, "name": a.name, "role": a.role,
@@ -399,6 +603,11 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
             }
             for a in await _agents.list_assignable(session, business_id)
         ]
+        selected_ids = set(selection.get("agentIds", []))
+        if selected_ids:
+            roster = [agent for agent in roster if agent["id"] in selected_ids]
+            if {agent["id"] for agent in roster} != selected_ids:
+                raise HTTPException(409, "Some selected agents are no longer available.")
         if not roster:
             raise HTTPException(
                 status_code=409,
@@ -408,20 +617,27 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
                 },
             )
     try:
-        provider = await _team_lead_provider(factory, settings, business_id)
+        provider = await _team_lead_provider(factory, settings, business_id, route)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
-    # Generation happens BEFORE the project exists, so this call is
-    # business-scoped (no project to attribute to or reserve against).
     meter = TeamLeadMeter(
         factory,
         settings,
         business_id=business_id,
         brief_id=brief_id,
+        project_id=project_id,
         call_kind=UsageCallKind.PLAN_GENERATION.value,
     )
     try:
         plan = await generate_plan(provider, settings, goal, summary, roster, meter=meter)
+        if selected_ids and any(
+            task["owner_agent_id"] not in selected_ids
+            or (task.get("gate") and task["gate"]["requested_by_agent_id"] not in selected_ids)
+            for task in plan["tasks"]
+        ):
+            raise BriefGenerationError(["Plan must use only the selected agents."])
+        # Keep the owner brief intact for execution even when the model paraphrases it.
+        plan["project"]["goal"] = goal
     except MeteringRefused as exc:
         raise _metering_error_to_http(exc) from exc
     except BriefGenerationError as exc:
@@ -438,15 +654,69 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
     try:
         async with factory() as session:
             async with session.begin():
+                project = None
+                run = None
+                cycle = 1
+                prior_results = None
+                if previous_brief_id:
+                    await lock_project_admission(session, business_id, project_id)
+                    current = await _briefs.get(session, business_id, brief_id)
+                    if current is None or current.status in ("planned", "completed"):
+                        raise _PlanRaceLost()
+                    project, previous, run, old_tasks = await _continuation_target(
+                        session, business_id, project_id
+                    )
+                    if previous.id != previous_brief_id:
+                        raise HTTPException(409, "A newer project cycle already exists.")
+                    if await has_working_task(session, business_id, project_id):
+                        raise HTTPException(409, "Wait for existing tasks to settle.")
+                    if previous.cycle_task_ids is None:
+                        previous.cycle_task_ids = [task.id for task in old_tasks]
+                    previous_ids = set(previous.cycle_task_ids)
+                    source_ids = [
+                        task.id for task in sorted(
+                            old_tasks, key=lambda task: (task.updated_at, task.id), reverse=True
+                        )
+                        if task.id in previous_ids
+                    ][:2]
+                    prior_results = {
+                        agent.id: source_ids for agent in await _agents.list_assignable(
+                            session, business_id
+                        )
+                        if settings.execution_capabilities_enabled and any(
+                            spec.id == "task.result"
+                            for spec in resolve_grants(agent.tools, agent.permissions)
+                        )
+                    }
+                    cycle = (previous.cycle or 1) + 1
                 project, made_tasks, made_approvals = await _planning.create_plan_graph(
-                    session, business_id, plan
+                    session, business_id, plan, project=project, prior_results=prior_results
                 )
                 won = await _briefs.mark_planned(
-                    session, business_id, brief_id, project_id=project.id
+                    session, business_id, brief_id, project_id=project.id, cycle=cycle,
+                    cycle_task_ids=[task.id for task in made_tasks] if previous_brief_id else None,
                 )
                 if not won:
                     # Lost the race: roll everything back, re-read below.
                     raise _PlanRaceLost()
+                if conversation_id and project_id is None:
+                    thread = await session.scalar(
+                        thread_query(business_id, identity.user_id, "intake").with_for_update()
+                    )
+                    if thread is None or thread.id != conversation_id:
+                        raise HTTPException(409, "This conversation already belongs to a project.")
+                    thread.scope = project_scope(project.id)
+                    thread.version += 1
+                if run is not None:
+                    run.version += 1
+                    run.reason_code = "continuation_ready"
+                    run.blocker_id = None
+                    run.next_check_at = None
+                if previous_brief_id:
+                    await ActivityRepository().append(session, business_id, {
+                        "project_id": project.id, "agent_name": "Team Lead", "kind": "system",
+                        "text": f"Plan for project cycle {cycle} saved. Waiting for Start.",
+                    })
                 response = await _plan_response(
                     session,
                     business_id,
@@ -475,6 +745,8 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
         ) from exc
     except _PlanRaceLost:
         pass
+    except HTTPException:
+        raise
     except IntegrityError as exc:
         # Unreachable after validation + scoped checks; fail closed.
         raise HTTPException(status_code=500, detail="Plan could not be saved.") from exc
@@ -490,7 +762,7 @@ async def create_plan(business_id: str, brief_id: str, request: Request):
         current = await _briefs.get(session, business_id, brief_id)
         if current is None:
             raise HTTPException(status_code=404, detail="Brief not found in scope.")
-        if current.status == "planned":
+        if current.status in ("planned", "completed"):
             return await _saved_plan(session, business_id, current, settings.contract_version)
         raise HTTPException(
             status_code=409,
@@ -527,7 +799,10 @@ def _stored_finalization(brief, contract: str) -> FinalizeResponse:
     response_model=ProjectWorkflowResponse,
     dependencies=_GUARD,
 )
-async def read_project_workflow(business_id: str, project_id: str, request: Request):
+async def read_project_workflow(
+    business_id: str, project_id: str, request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008
+):
     contract = _settings(request).contract_version
     factory = _factory(request)
     async with factory() as session:
@@ -536,27 +811,42 @@ async def read_project_workflow(business_id: str, project_id: str, request: Requ
         brief = await _briefs.get_for_project(session, business_id, project_id)
         if brief is None:
             return ProjectWorkflowResponse(contract=contract)
+        previous_reports = [
+            _stored_finalization(item, contract)
+            for item in await _briefs.completed_for_project(session, business_id, project_id)
+            if item.id != brief.id
+        ][:20]
         if brief.status == "completed":
+            run = await get_project_run(session, business_id, project_id)
             return ProjectWorkflowResponse(
                 briefId=brief.id,
                 phase="finalized",
                 finalization=_stored_finalization(brief, contract),
+                previousReports=previous_reports,
+                canArchive=business_id in identity.owner_business_ids and (
+                    run is None or (run.state == RunState.COMPLETED and not run.active_attempts())
+                ),
                 contract=contract,
             )
         if brief.status == "running":
-            return ProjectWorkflowResponse(briefId=brief.id, phase="running", contract=contract)
+            return ProjectWorkflowResponse(
+                briefId=brief.id, phase="running", previousReports=previous_reports,
+                contract=contract,
+            )
         if brief.status != "planned":
             return ProjectWorkflowResponse(
                 briefId=brief.id, contract=contract, phase="blocked",
                 message=f"Brief is {brief.status} and cannot be finalized.",
+                previousReports=previous_reports,
             )
-        tasks = await _tasks.list_for_project(session, business_id, project_id)
-        approvals = await _approvals.list_for_project(session, business_id, project_id)
+        tasks = await _tasks.list_for_project(session, business_id, project_id, limit=None)
+        approvals = await _approvals.list_for_project(session, business_id, project_id, limit=None)
         actions = await _integration_actions.report_facts(session, business_id, project_id)
         edges = await _tasks.dependency_map(session, [task.id for task in tasks])
     phase, message = _workflow_phase(tasks, approvals, actions, edges)
     return ProjectWorkflowResponse(
-        briefId=brief.id, phase=phase, message=message, contract=contract
+        briefId=brief.id, phase=phase, message=message, previousReports=previous_reports,
+        contract=contract,
     )
 
 
@@ -590,7 +880,10 @@ def _workflow_phase(tasks, approvals, actions, edges):
     response_model=FinalizeResponse,
     dependencies=_GUARD,
 )
-async def finalize_brief(business_id: str, brief_id: str, request: Request):
+async def finalize_brief(
+    business_id: str, brief_id: str, request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008
+):
     settings = _settings(request)
     factory = _factory(request)
     async with factory() as session:
@@ -616,6 +909,7 @@ async def finalize_brief(business_id: str, brief_id: str, request: Request):
             raise HTTPException(status_code=500, detail="Brief state unclear.")
         goal = brief.goal
         project_id = brief.project_id
+        route = _brief_provider_route(brief, identity, business_id)
         run_version = await _finalization_run_version(session, business_id, project_id)
         project = await _projects.get(session, business_id, project_id)
         if project is None:
@@ -623,26 +917,49 @@ async def finalize_brief(business_id: str, brief_id: str, request: Request):
         tasks = await _tasks.list_for_project(session, business_id, project_id, limit=None)
         approvals = await _approvals.list_for_project(session, business_id, project_id, limit=None)
         task_snapshot = _finalizing.task_snapshot(tasks)
-        artifacts = await report_artifacts(session, settings, business_id, project_id, tasks)
+        report_tasks = tasks
+        report_approvals = approvals
         external_actions = await _integration_actions.report_facts(session, business_id, project_id)
+        report_actions = external_actions
+        if brief.cycle_task_ids is not None:
+            task_ids = set(brief.cycle_task_ids)
+            report_tasks = [task for task in tasks if task.id in task_ids]
+            report_approvals = [
+                approval for approval in approvals if approval.gates_task_id in task_ids
+            ]
+            report_actions = [
+                action for action in external_actions if action["task_id"] in task_ids
+            ]
+        artifacts = await report_artifacts(
+            session, settings, business_id, project_id, report_tasks
+        )
         facts = {
             "goal": goal,
+            "owner_decisions": owner_requirements(brief, project.goal),
             "tasks": [
-                {"id": t.id, "title": t.title, "status": t.status, "summary": t.summary}
-                for t in tasks
+                {
+                    "id": t.id, "title": t.title, "status": t.status, "summary": t.summary,
+                    "acceptance": t.acceptance,
+                    "confirmed_workspace_writes": sum(a["taskId"] == t.id for a in artifacts),
+                }
+                for t in report_tasks
             ],
-            "approvals": [{"id": a.id, "title": a.title, "status": a.status} for a in approvals],
+            "approvals": [
+                {"id": a.id, "title": a.title, "status": a.status} for a in report_approvals
+            ],
             "ledger": {
                 "budget": str(project.budget),
                 "ai_budget": str(project.ai_budget),
-                "ai_spent": str(project.ai_spent),
+                "ai_spent": charge_text(project.ai_spent),
             },
         }
     # Pre-LLM eligibility: refuse early without spending the generation
     # budget. Revalidated inside the transaction — races re-check there.
     _require_finalizable(tasks, approvals)
-    if external_actions:
-        facts["external_actions"] = external_actions
+    if blocker := _external_action_blocker(external_actions):
+        raise HTTPException(409, detail={"code": "conflict", "message": blocker})
+    if report_actions:
+        facts["external_actions"] = report_actions
         try:
             result = _external_action_report(facts)
         except FinalizeNotEligible as exc:
@@ -650,7 +967,9 @@ async def finalize_brief(business_id: str, brief_id: str, request: Request):
                 status_code=409, detail={"code": "conflict", "message": str(exc)}
             ) from exc
     else:
-        result = await _generate_report(factory, settings, business_id, brief_id, project_id, facts)
+        result = await _generate_report(
+            factory, settings, business_id, brief_id, project_id, facts, route=route,
+        )
     if artifacts:
         result["report"]["artifacts"] = artifacts
     try:
@@ -714,9 +1033,11 @@ async def _finalization_run_version(session, business_id: str, project_id: str) 
     return run.version if run is not None else None
 
 
-async def _generate_report(factory, settings, business_id, brief_id, project_id, facts) -> dict:
+async def _generate_report(
+    factory, settings, business_id, brief_id, project_id, facts, *, route
+) -> dict:
     try:
-        provider = await _team_lead_provider(factory, settings, business_id)
+        provider = await _team_lead_provider(factory, settings, business_id, route)
     except LlmError as exc:
         raise _provider_error_to_http(exc) from exc
     # Project-scoped: the brief already has a project, so this call is

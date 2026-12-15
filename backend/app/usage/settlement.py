@@ -185,6 +185,21 @@ def _conservative_success_usage(
     return usage, quote
 
 
+def generation_receipt(response: LlmResponse) -> dict:
+    usage = response.usage
+    route = response.metadata.get("route")
+    return {
+        "providerRequestId": response.provider_request_id,
+        "model": response.model[:200],
+        "route": route[:128] if isinstance(route, str) else None,
+        "promptTokens": usage.prompt_tokens if usage.reported else None,
+        "completionTokens": usage.completion_tokens if usage.reported else None,
+        "reasoningTokens": usage.reasoning_tokens if usage.reported else None,
+        "cost": str(usage.cost_estimate) if usage.cost_estimate is not None else None,
+        "attempts": response.attempts,
+    }
+
+
 async def _append_row(
     session: AsyncSession,
     business_id: str,
@@ -199,6 +214,7 @@ async def _append_row(
     provider: str,
     model: str,
     provider_request_id: str | None,
+    generations: list[dict] | None = None,
     usage: LlmUsage,
     quote: pricing.CostQuote,
     occurred_at: datetime | None,
@@ -217,6 +233,7 @@ async def _append_row(
             "provider": provider,
             "model": model,
             "provider_request_id": provider_request_id,
+            "generations": generations,
             "prompt_tokens": usage.prompt_tokens,
             "completion_tokens": usage.completion_tokens,
             "total_tokens": usage.total_tokens,
@@ -528,6 +545,7 @@ async def settle_success(
         provider=provider,
         model=model,
         provider_request_id=response.provider_request_id,
+        generations=response.metadata.get("generations") or [generation_receipt(response)],
         usage=usage,
         quote=quote,
         occurred_at=occurred_at,
@@ -650,6 +668,7 @@ async def record_success(
             provider=provider,
             model=model,
             provider_request_id=response.provider_request_id,
+            generations=response.metadata.get("generations") or [generation_receipt(response)],
             usage=usage,
             quote=quote,
             occurred_at=occurred_at,
@@ -704,6 +723,7 @@ async def settle_estimated_failure(
     input_bound_tokens: int,
     max_output_tokens: int | None,
     occurred_at: datetime | None = None,
+    generations: list[dict] | None = None,
 ) -> SettlementResult:
     """Strictly record a POST-SEND failure whose body was unusable.
 
@@ -830,6 +850,7 @@ async def settle_estimated_failure(
         provider=provider,
         model=model,
         provider_request_id=None,
+        generations=generations,
         usage=usage,
         quote=quote,
         occurred_at=occurred_at,

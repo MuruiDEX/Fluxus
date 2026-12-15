@@ -153,3 +153,35 @@ The changed text paths were checked for private-key headers, common API-token fo
 - Use only the managed workspace under a private local Windows profile. External folders and concurrently writable untrusted workspaces are out of scope.
 - Verify the built installer with the intended authorized LIVE origin in a disposable Windows profile. The existing installers predate this change.
 - Reconcile an unknown local write before a user retries it. The server retains the original attempt outcome.
+
+## Final acceptance delta · December 11
+
+Review these groups separately when preparing the next checkpoint:
+
+- `0026_business_context.py`, `0027_project_lifecycle.py` and
+  `0028_conversations.py` in `backend/alembic/versions/`, with their matching
+  persistence models, API handlers, contract and migration tests. Keep the
+  lifecycle and conversation frontend consumers with the contracts they use.
+- Conversation files `backend/app/api/v1/conversations.py`,
+  `backend/app/api/v1/conversation_context.py`,
+  `backend/app/persistence/models/conversation.py`,
+  `backend/app/teamlead/conversation.py`, `backend/tests/test_conversations.py`
+  and `frontend/components/system/ConversationPanel.tsx`.
+- Product changes in the existing agent, project, account, Settings and
+  Desktop workspace views. The untracked `AgentProfileForm.tsx`,
+  `ProjectReadiness.tsx` and `WorkspaceSetup.tsx` in
+  `frontend/components/system/` are imported by that work.
+  Review `frontend/app/fonts/Inter.ttf` together with its `Inter-OFL.txt`
+  and the layout import.
+- Native local acceptance in `deploy/local_live.py`,
+  `deploy/local-live-proxy.cjs` and `docs/demo-02-local-live.md`, with
+  Webpack configuration in `frontend/next.config.ts` and Windows worker drain
+  handling in `backend/app/execution/worker.py`.
+  The opt-in installed-client acceptance transport is in
+  `backend/tests/local_live_provider.py`. Scheduled Windows fixture controls
+  are in `deploy/local-live-fixture.ps1`.
+
+Keep the public Demo 0.1 documentation separate. Exclude `artifacts/`
+including the installer, checksum, generated test evidence and run-specific
+certificates. The launcher state, account outbox, keys and logs belong
+outside source control. This inventory makes no staging changes.

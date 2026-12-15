@@ -68,6 +68,7 @@ def _final_text(
     *,
     failed_ids: set[str] | None = None,
     learnings: list[dict] | None = None,
+    goal: str = GOAL,
 ) -> str:
     failed_ids = failed_ids or set()
     completed = [
@@ -91,7 +92,7 @@ def _final_text(
     return _json.dumps(
         {
             "report": {
-                "goal": GOAL,
+                "goal": goal,
                 "completed_tasks": completed,
                 "failed_tasks": failed,
                 "limitations": ["Limited sample"],
@@ -255,8 +256,17 @@ async def test_project_workflow_restores_brief_and_final_report(
     assert (await api_client.get(url, headers=headers)).json()["phase"] == "awaiting_finalization"
     provider = MockProvider(texts=[_final_text(tasks, failed_ids={tasks[1]["id"]})])
     _mocked(monkeypatch, provider)
+
+    async def written_files(*args):
+        return [{"taskId": tasks[0]["id"], "path": ["outputs", "private-name.md"]}]
+
+    monkeypatch.setattr("app.api.v1.briefs.report_artifacts", written_files)
     result = await api_client.post(_final_url(brief_id), headers=headers)
     assert result.status_code == 200, result.text
+    prompt = provider.calls[0].messages[-1].content
+    assert '"confirmed_workspace_writes": 1' in prompt
+    assert '"confirmed_workspace_writes": 0' in prompt
+    assert "private-name.md" not in prompt
     restored = await api_client.get(url, headers=headers)
     assert restored.json()["phase"] == "finalized"
     assert restored.json()["finalization"] == result.json()
@@ -326,6 +336,10 @@ async def test_generate_finalization_success_single_call() -> None:
     # The draft omits the second task and invents a summary for the first.
     facts = _facts([*tasks, {"id": "t_2", "title": "Review"}])
     out = await generate_finalization(provider, Settings(), facts)
+    schema = provider.calls[0].structured.schema
+    learning = schema["properties"]["learnings"]["items"]
+    assert "results" in learning["properties"]["category"]["enum"]
+    assert "vibes" not in learning["properties"]["category"]["enum"]
     assert out["report"]["goal"] == GOAL
     assert out["report"]["completed_tasks"] == [
         {"id": "t_1", "title": "T", "summary": "x"},
@@ -496,7 +510,8 @@ async def test_finalize_provider_error(
     await _settle(session, tasks, approvals)
     _mocked(monkeypatch, MockProvider(errors=[ProviderError("down")]))
     res = await api_client.post(_final_url(brief_id), headers=headers)
-    assert res.status_code == 500, res.text
+    assert res.status_code == 502, res.text
+    assert res.json()["error"]["message"] == "The AI provider did not complete the request."
     row = await _brief_row(session, brief_id)
     assert row.status == "planned" and row.final_report is None
 

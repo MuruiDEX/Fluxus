@@ -57,9 +57,11 @@ _RESULT_PREVIEW_MARGIN = 80
 
 
 async def _worker_grant_current(ctx: CapabilityContext, spec: CapabilitySpec) -> bool:
-    if ctx.authorizer_id is None:
+    if ctx.authorizer_id is None and spec.id not in ("knowledge.search", "task.result"):
         return True
-    if not await MembershipRepository().lock_role(ctx.session, ctx.authorizer_id, ctx.business_id):
+    if ctx.authorizer_id is not None and not await MembershipRepository().lock_role(
+        ctx.session, ctx.authorizer_id, ctx.business_id
+    ):
         return False
     agent = await ctx.session.scalar(
         select(Agent)

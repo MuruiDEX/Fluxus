@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { AgentProfileForm } from "@/components/system/AgentProfileForm";
 import {
   Card,
   LiveBadge,
@@ -244,8 +246,8 @@ export function LiveOffice({ businessId }: { businessId: string }) {
     approvals, approvalsStatus, approvalsBusinessId, approvalsError,
   ]);
 
-  const hiredAgents = agents.filter((agent) => agent.hired);
   const agentsBelongToBusiness = agentsBusinessId === businessId;
+  const hiredAgents = agentsBelongToBusiness ? agents.filter((agent) => agent.hired) : [];
   const agentsReady = agentsBelongToBusiness && agentsStatus === "ready";
   const agentsFailed = agentsBelongToBusiness && agentsStatus === "error";
   const projectsFailed = projectsStatus === "error";
@@ -273,6 +275,27 @@ export function LiveOffice({ businessId }: { businessId: string }) {
           </div>
         )}
       />
+
+      <Card className="mb-3 space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-heading-sm font-semibold">Business team</h2>
+          <Link href="/agents" className="text-caption font-semibold text-brand underline">Manage agents</Link>
+        </div>
+        {agentsReady && (agents.length ? <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {agents.map((agent) => <li key={agent.id} className="min-w-0">
+            <Link href={`/agents/${encodeURIComponent(agent.id)}`}
+              className="block rounded-control border border-line bg-surface-sunken p-2.5">
+              <span className="break-words text-body-sm font-semibold">{agent.name}</span>
+              <span className="block break-words text-caption text-fg-muted">
+                {agent.role} · {agent.hired ? "Enabled" : "Disabled"}
+              </span>
+            </Link>
+          </li>)}
+        </ul> : <p className="text-caption text-fg-muted">Create an agent before assigning work to the team.</p>)}
+        <AgentProfileForm key={businessId} businessId={businessId}
+          onCreated={() => void useLiveAgentsList.getState().load(businessId)} />
+        <Link href="/marketplace" className="text-caption text-brand underline">Hire from Marketplace</Link>
+      </Card>
 
       <LiveSyncStatus {...sync} className="mt-1" />
 

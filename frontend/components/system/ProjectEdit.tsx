@@ -219,6 +219,7 @@ function ProjectEditForm({
 
   const save = () => {
     if (saving) return;
+    setClientError(null);
     if (!title.trim()) {
       setClientError("Title must be non-empty.");
       return;
@@ -233,20 +234,22 @@ function ProjectEditForm({
       setClientError(`AI budget: ${parsedAi.error}`);
       return;
     }
-    setClientError(null);
-    const patch: ProjectPatchInput = {
-      title: title.trim(),
-      goal,
-      status,
-      deadline,
-      teamIds,
-      allowUnpricedAi,
-      milestones: milestones
-        .filter((m) => m.label.trim())
-        .map((m) => ({ label: m.label.trim(), done: m.done })),
-    };
-    if (parsedBudget.value !== undefined) patch.budget = parsedBudget.value;
-    if (parsedAi.value !== undefined) patch.aiBudget = parsedAi.value;
+    const patch: ProjectPatchInput = {};
+    if (title.trim() !== project.title) patch.title = title.trim();
+    if (goal !== project.goal) patch.goal = goal;
+    if (status !== project.status) patch.status = status;
+    if (deadline !== project.deadline) patch.deadline = deadline;
+    if (allowUnpricedAi !== (project.allowUnpricedAi ?? false)) patch.allowUnpricedAi = allowUnpricedAi;
+    if (JSON.stringify(teamIds) !== JSON.stringify(project.teamIds)) patch.teamIds = teamIds;
+    const savedMilestones = milestones.filter((m) => m.label.trim())
+      .map((m) => ({ label: m.label.trim(), done: m.done }));
+    if (JSON.stringify(savedMilestones) !== JSON.stringify(project.milestones)) patch.milestones = savedMilestones;
+    if (parsedBudget.value !== undefined && Number(parsedBudget.value) !== project.budget) {
+      patch.budget = parsedBudget.value;
+    }
+    if (parsedAi.value !== undefined && Number(parsedAi.value) !== project.aiBudget) {
+      patch.aiBudget = parsedAi.value;
+    }
     void patchProject(businessId, project.id, patch);
   };
 
@@ -276,8 +279,9 @@ function ProjectEditForm({
       <Field label="Title">
         <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
       </Field>
-      <Field label="Goal">
-        <textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={3} className={areaClass} />
+      <Field label="Goal and instructions" hint="Pause an active run before changing execution instructions.">
+        <textarea value={goal} onChange={(e) => setGoal(e.target.value)} maxLength={2000}
+          rows={3} className={areaClass} />
       </Field>
       <Field label="Status" group>
         <div className="flex flex-wrap gap-1.5">
@@ -376,7 +380,8 @@ export function ProjectEditButton({
           the exit finishes instead of dropping it mid-transition. */}
       <AnimatePresence>
         {open && (
-          <ProjectEditForm businessId={businessId} project={project} onClose={() => setOpen(false)} />
+          <ProjectEditForm businessId={businessId} project={project}
+            onClose={() => setOpen(false)} />
         )}
       </AnimatePresence>
     </>

@@ -49,6 +49,7 @@ export type IntakePhase =
   | "error";
 
 export interface IntakeRecord {
+  targetProjectId?: string;
   phase: IntakePhase;
   brief: ApiBrief | null;
   plan: ApiPlan | null;
@@ -57,9 +58,11 @@ export interface IntakeRecord {
   updatedAt: number;
 }
 
+type PlanningRoute = { connectionId?: string; model?: string };
+
 interface IntakeState {
   records: Record<string, IntakeRecord>;
-  start: (businessId: string, goal: string) => Promise<void>;
+  start: (businessId: string, goal: string, projectId?: string, conversationVersion?: number, route?: PlanningRoute) => Promise<void>;
   answer: (businessId: string, briefId: string, answers: ApiBriefAnswer[]) => Promise<void>;
   plan: (businessId: string, briefId: string) => Promise<void>;
   resume: (businessId: string, briefId: string) => Promise<void>;
@@ -82,7 +85,7 @@ function setRecord(businessId: string, patch: Partial<IntakeRecord>): void {
   useLiveIntake.setState((s) => ({
     records: {
       ...s.records,
-      [businessId]: { ...s.records[businessId], ...idleRecord, ...patch, updatedAt: Date.now() },
+      [businessId]: { ...idleRecord, ...s.records[businessId], ...patch, updatedAt: Date.now() },
     },
   }));
 }
@@ -138,7 +141,10 @@ function runIntake(
   return promise;
 }
 
-async function startWork(businessId: string, goal: string, seq: number): Promise<void> {
+async function startWork(
+  businessId: string, goal: string, seq: number, projectId?: string, conversationVersion?: number,
+  route?: PlanningRoute,
+): Promise<void> {
   const alive = () => seqs[`intake/${businessId}`] === seq;
   const gated = gateError(businessId);
   if (gated) {
@@ -153,16 +159,19 @@ async function startWork(businessId: string, goal: string, seq: number): Promise
     });
     return;
   }
-  setRecord(businessId, { phase: "asking", brief: null, plan: null, message: null, errorCode: null });
+  setRecord(businessId, {
+    targetProjectId: projectId, phase: "asking", brief: null, plan: null, message: null, errorCode: null,
+  });
   let brief: ApiBrief;
   try {
-    brief = await apiCreateBrief(businessId, goal.trim());
+    brief = await apiCreateBrief(businessId, goal.trim(), { projectId, conversationVersion, ...route });
   } catch (err) {
     finishError(businessId, seq, err);
     return;
   }
   if (!alive()) return;
   setRecord(businessId, {
+    targetProjectId: projectId,
     phase: "answering",
     brief,
     message: null,
@@ -281,7 +290,8 @@ async function resumeWork(businessId: string, briefId: string, seq: number): Pro
 
 export const useLiveIntake = create<IntakeState>(() => ({
   records: {},
-  start: (businessId, goal) => runIntake(businessId, (seq) => startWork(businessId, goal, seq)),
+  start: (businessId, goal, projectId, conversationVersion, route) =>
+    runIntake(businessId, (seq) => startWork(businessId, goal, seq, projectId, conversationVersion, route)),
   answer: (businessId, briefId, answers) =>
     runIntake(businessId, (seq) => answerWork(businessId, briefId, answers, seq)),
   plan: (businessId, briefId) => runIntake(businessId, (seq) => planWork(businessId, briefId, seq)),

@@ -133,7 +133,7 @@ def _nonnegative_count(value: Any) -> int | None:
         return None
     # A JSON float such as 3.5 is not a token count; integer-valued floats are
     # accepted because some compatible gateways serialise counts that way.
-    if isinstance(value, float) and not value.is_integer():
+    if isinstance(value, (float, Decimal)) and value != count:
         return None
     if count < 0:
         return None
@@ -175,7 +175,7 @@ def _extract_usage(payload: dict[str, Any], *, openrouter: bool = False) -> LlmU
         total = expected_total
 
     cost = None
-    if openrouter and type(usage.get("cost")) in (str, int, float):
+    if openrouter and type(usage.get("cost")) in (str, int, float, Decimal):
         try:
             reported_cost = Decimal(str(usage["cost"]))
             if reported_cost.is_finite() and reported_cost >= 0:
@@ -269,6 +269,8 @@ class OpenAICompatProvider:
             "messages": [m.model_dump() for m in request.messages],
             "stream": stream,
         }
+        if stream and self.name in {"openai", "openai_compat", "deepseek"}:
+            body["stream_options"] = {"include_usage": True}
         if request.max_tokens is not None:
             # Exactly one spelling: sending both can be rejected by strict
             # servers and would make the wire cap ambiguous.
@@ -284,6 +286,22 @@ class OpenAICompatProvider:
         if self.name == "deepseek":
             body["thinking"] = {"type": "disabled"}
         if self._openrouter_max_price is not None:
+            stage = request.metadata.get("stage")
+            if request.structured and stage in {
+                "brief_summary", "brief_questions", "brief_finalize", "architect",
+                "agent_proposal", "plan_generation", "execution", "review",
+            } and body["model"] in (
+                "deepseek/deepseek-v4-flash-0731",
+                "deepseek/deepseek-v4-flash-20260731",
+            ):
+                # Request a bounded reasoning share only for analytical first turns.
+                share = min(512, (request.max_tokens or 0) // 4)
+                analytical = stage in {"plan_generation", "execution", "review"}
+                body["reasoning"] = (
+                    {"max_tokens": share}
+                    if analytical and share >= 128 and not request.metadata.get("recovery")
+                    else {"enabled": False}
+                )
             body["provider"] = {
                 "require_parameters": True,
                 "max_price": self._openrouter_max_price,
@@ -401,9 +419,10 @@ class OpenAICompatProvider:
     ) -> httpx.Response:
         url = f"{self._base_url}/chat/completions"
         try:
-            response = await client.post(
-                url, headers=self._headers(request), json=self._body(request, stream=stream)
+            outgoing = client.build_request(
+                "POST", url, headers=self._headers(request), json=self._body(request, stream=stream)
             )
+            response = await client.send(outgoing, stream=stream)
         except asyncio.CancelledError:
             raise
         except (
@@ -419,6 +438,7 @@ class OpenAICompatProvider:
             return response
         # Auth + other 4xx are final. 429 is retryable; 408 and 5xx are
         # ambiguous and explicitly marked non-retryable by `_error_for_status`.
+        await response.aclose()
         raise _error_for_status(response.status_code)
 
     async def _with_retries(
@@ -442,9 +462,51 @@ class OpenAICompatProvider:
 
     def _client(self, timeout_s: float) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            transport=self._transport, timeout=timeout_s, trust_env=self._trust_env,
+            transport=self._transport,
+            timeout=timeout_s,
+            trust_env=self._trust_env,
             follow_redirects=False,
         )
+
+    async def cancelled_receipt(self, generation: str) -> LlmResponse | None:
+        """A single read-only lookup on the configured OpenRouter origin."""
+        if (
+            self._openrouter_max_price is None
+            or self._base_url != "https://openrouter.ai/api/v1"
+            or not generation.startswith("gen-")
+            or len(generation) > 200
+        ):
+            return None
+        try:
+            async with asyncio.timeout(4), self._client(3) as client:
+                reply = await client.get(
+                    self._base_url + "/generation",
+                    headers=self._headers(),
+                    params={"id": generation},
+                )
+            if reply.status_code != 200:
+                return None
+            data = reply.json(parse_float=Decimal)["data"]
+            if data["id"] != generation or not (
+                data.get("cancelled") is True or data.get("finish_reason") in ("stop", "length")
+            ):
+                return None
+            usage = _extract_usage(
+                {"usage": {
+                    "prompt_tokens": data["native_tokens_prompt"],
+                    "completion_tokens": data["native_tokens_completion"],
+                    "cost": data["total_cost"],
+                }},
+                openrouter=True,
+            )
+            if not usage.reported or usage.cost_estimate is None:
+                return None
+            return LlmResponse(
+                text="", usage=usage, provider_request_id=generation, model=data["model"],
+                metadata={"route": data.get("provider_name")},
+            )
+        except (TimeoutError, httpx.HTTPError, KeyError, TypeError, ValueError):
+            return None
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
         deadline_s = self._total_deadline_s(request)
@@ -457,25 +519,37 @@ class OpenAICompatProvider:
                 async with self._client(request.timeout_s or self._timeout_s) as client:
                     response, attempts = await self._with_retries(client, request, stream=False)
                 try:
-                    payload = response.json()
+                    payload = response.json(parse_float=Decimal)
                 except (json.JSONDecodeError, ValueError) as exc:
                     raise BadResponseError(f"Provider returned non-JSON body: {exc}") from exc
-                text = _extract_text(payload)
-                data = self._prepare_structured(text, request.structured)
                 usage = (
                     _extract_usage(payload, openrouter=self._openrouter_max_price is not None)
-                    if isinstance(payload, dict) else LlmUsage()
+                    if isinstance(payload, dict)
+                    else LlmUsage()
                 )
                 request_id = payload.get("id") if isinstance(payload, dict) else None
-                return LlmResponse(
-                    text=text,
-                    data=data,
+                receipt = LlmResponse(
+                    text="",
                     usage=usage,
                     model=str(payload.get("model", "")) if isinstance(payload, dict) else "",
                     provider_request_id=str(request_id) if request_id else None,
                     attempts=attempts,
-                    metadata={"provider": self.name},
+                    metadata={"provider": self.name, "route": (
+                        payload.get("provider") if isinstance(payload, dict) else None
+                    )},
                 )
+                try:
+                    text = _extract_text(payload)
+                    reason = payload["choices"][0].get("finish_reason")
+                    if request.structured and reason == "length":
+                        error = BadResponseError("Structured response truncated at output limit.")
+                        error.truncated = True
+                        raise error
+                    data = self._prepare_structured(text, request.structured)
+                except BadResponseError as exc:
+                    exc.receipt = receipt
+                    raise
+                return receipt.model_copy(update={"text": text, "data": data})
         except TimeoutError as exc:
             # `asyncio.timeout` only; external CancelledError propagates
             # unchanged because it is not a TimeoutError.
@@ -501,12 +575,33 @@ class OpenAICompatProvider:
                 # Connection + retries share the same budget as every read
                 # below; no attempt may reset the deadline.
                 async with asyncio.timeout(self._remaining_s(deadline_at)):
-                    response, _ = await self._with_retries(client, request, stream=True)
+                    response, attempts = await self._with_retries(client, request, stream=True)
             except asyncio.CancelledError:
                 raise
             parser = SseParser()
+            usage = LlmUsage()
+            request_id = None
             try:
-                chunks = response.aiter_bytes()
+                # Some compatible servers ignore stream=true. Consume that single
+                # response once, without resending or manufacturing deltas.
+                if response.headers.get("content-type", "").startswith("application/json"):
+                    async with asyncio.timeout(self._remaining_s(deadline_at)):
+                        await response.aread()
+                    try:
+                        payload = response.json(parse_float=Decimal)
+                    except ValueError as exc:
+                        raise BadResponseError("Invalid completion JSON.") from exc
+                    yield LlmChunk(
+                        done=True,
+                        delta=_extract_text(payload),
+                        attempts=attempts,
+                        usage=_extract_usage(
+                            payload, openrouter=self._openrouter_max_price is not None
+                        ),
+                        provider_request_id=str(payload.get("id") or "") or None,
+                    )
+                    return
+                chunks = response.aiter_text()
                 while True:
                     try:
                         async with asyncio.timeout(self._remaining_s(deadline_at)):
@@ -515,18 +610,35 @@ class OpenAICompatProvider:
                         break
                     for payload_text in parser.feed(chunk):
                         try:
-                            payload = json.loads(payload_text)
+                            payload = json.loads(payload_text, parse_float=Decimal)
                         except json.JSONDecodeError as exc:
                             raise BadResponseError(f"Malformed SSE payload: {exc}") from exc
+                        if not isinstance(payload, dict) or "error" in payload:
+                            raise BadResponseError("Provider returned an invalid stream event.")
+                        if payload.get("id"):
+                            request_id = str(payload["id"])
+                        if payload.get("usage") is not None:
+                            usage = _extract_usage(
+                                payload, openrouter=self._openrouter_max_price is not None
+                            )
                         delta = _extract_delta(payload)
                         if delta:
-                            yield LlmChunk(delta=delta)
+                            yield LlmChunk(delta=delta, provider_request_id=request_id)
                     if parser.finished:
                         break
                 parser.finish()
+                if not parser.finished:
+                    raise BadResponseError("Stream ended before DONE.")
+            except httpx.HTTPError as exc:
+                raise BadResponseError("Provider stream interrupted.") from exc
+            except ProviderError as exc:
+                exc.ambiguous = True
+                raise
             finally:
                 await response.aclose()
-            yield LlmChunk(done=True)
+            yield LlmChunk(
+                done=True, usage=usage, attempts=attempts, provider_request_id=request_id
+            )
         except asyncio.CancelledError:
             raise
         finally:

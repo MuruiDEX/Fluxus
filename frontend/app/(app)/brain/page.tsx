@@ -110,7 +110,12 @@ function Library({ businessId, demo = false }: { businessId: string; demo?: bool
       <section aria-label="Knowledge entries" className="rounded-card border border-line bg-surface">
         {loading ? <p role="status" className="p-5 text-fg-muted">Loading knowledge…</p>
           : error ? <div role="alert" className="p-5"><p>{error}</p><GhostButton onClick={() => void load(scope)}>Retry</GhostButton></div>
-          : entries.length === 0 ? <p className="p-5 text-fg-muted">{query || category || source ? "No knowledge matches these filters." : "No knowledge saved yet."}</p>
+          : entries.length === 0 ? <div className="space-y-2 p-5">
+            <h2 className="text-heading-sm font-semibold">{query || category || source ? "No matching knowledge" : "Your knowledge library is empty"}</h2>
+            {query || category || source
+              ? <GhostButton onClick={() => { setQuery(""); setCategory(""); setSource(""); setOffset(0); }}>Clear filters</GhostButton>
+              : <p className="text-caption text-fg-muted">Add a decision, reference or operating guideline. Learnings saved from completed projects appear here with their source.</p>}
+          </div>
           : entries.map((entry) => (
             <details key={entry.id} className="border-b border-line last:border-b-0">
               <summary className="cursor-pointer px-4 py-3 focus-visible:outline-brand sm:px-5">

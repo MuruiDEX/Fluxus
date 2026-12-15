@@ -144,6 +144,7 @@ function finalizeFromFacts(facts) {
 function route(system, user) {
   // Prompts wrap lines: normalize whitespace before marker matching.
   const flat = system.replace(/\s+/g, " ");
+  if (flat.startsWith("You are Fluxus Team Lead.")) return "I can prepare this work with the team.";
   if (flat.includes("running intake")) return questions();
   if (flat.includes("writing a structured brief")) return summary();
   if (flat.includes("turning an approved brief")) {
@@ -207,7 +208,7 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ error: "bad request" }));
       return;
     }
-    if (raw.includes("[e2e-down]")) {
+    if (raw.includes("[e2e-down]") && !(body.messages?.[0]?.content ?? "").startsWith("You are Fluxus Team Lead.")) {
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "e2e stub outage" }));
       return;
@@ -224,8 +225,8 @@ const server = http.createServer((req, res) => {
         return;
       }
     }
-    const answer = raw.includes("[e2e-invalid]") ? null : route(system, user);
-    const content = answer === null ? "definitely not json {{{" : JSON.stringify(answer);
+    const answer = raw.includes("[e2e-invalid]") && !system.startsWith("You are Fluxus Team Lead.") ? null : route(system, user);
+    const content = answer === null ? "definitely not json {{{" : typeof answer === "string" ? answer : JSON.stringify(answer);
     const reply = () => {
       if (!res.destroyed) {
         res.writeHead(200, { "Content-Type": "application/json" });

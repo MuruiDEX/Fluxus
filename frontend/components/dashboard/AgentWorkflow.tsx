@@ -183,17 +183,30 @@ function agentTaskState(status: Task["status"] | undefined): NodeState {
  */
 export function AgentWorkflow({
   project,
-  tasks,
+  tasks: allTasks,
   agents,
-  approvals,
+  approvals: allApprovals,
   mode,
+  state = "ready",
 }: {
   project: Project | null;
   tasks: Task[];
   agents: Agent[];
   approvals: Approval[];
   mode: "demo" | "live";
+  state?: "loading" | "ready" | "error";
 }) {
+  if (state !== "ready") {
+    return (
+      <Card className="flux-panel p-4 text-caption text-fg-muted">
+        <p role="status">{state === "error" ? "Agent workflow unavailable" : "Loading agent workflow…"}</p>
+      </Card>
+    );
+  }
+  const inProject = (row: Task | Approval) =>
+    project !== null && row.businessId === project.businessId && row.projectId === project.id;
+  const tasks = allTasks.filter(inProject);
+  const approvals = allApprovals.filter(inProject);
   const hired = agents.filter((agent) => agent.hired);
   const lead =
     hired.find((agent) => /team lead|lead/i.test(agent.role)) ??
@@ -249,12 +262,10 @@ export function AgentWorkflow({
       ? "idle"
       : failed.length > 0
         ? "failed"
-        : tasks.every((task) => task.status === "completed")
+        : completed.length === tasks.length
           ? "complete"
           : "active";
-  const resultPercent =
-    project?.progress ??
-    (tasks.length === 0 ? 0 : Math.round((completed.length / tasks.length) * 100));
+  const resultPercent = tasks.length === 0 ? 0 : Math.round((completed.length / tasks.length) * 100);
 
   return (
     <section aria-labelledby="agent-workflow-title">
@@ -535,9 +546,9 @@ export function AgentWorkflow({
                   ? "Delivered"
                   : resultState === "failed"
                     ? "Needs attention"
-                    : project
-                      ? "In progress"
-                      : "Waiting for goal"}
+                    : !project
+                      ? "Waiting for goal"
+                      : tasks.length === 0 ? "No tasks yet" : "In progress"}
               </p>
               <p className="mt-1 text-micro leading-4 text-fg-muted">
                 {completed.length} of {tasks.length} tasks complete

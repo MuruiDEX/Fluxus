@@ -188,7 +188,8 @@ test.describe.serial("LIVE core workflow", () => {
     await expect(page.getByText("Updated LIVE knowledge.")).toBeVisible();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByRole("button", { name: "Delete entry" }).click();
-    await expect(page.getByText("No knowledge matches these filters.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No matching knowledge" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Clear filters" })).toBeVisible();
   });
 });
 

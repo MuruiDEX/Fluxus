@@ -72,3 +72,5 @@ next-env.d.ts
 # live e2e session (single-run cookie, never commit)
 /frontend/e2e/.auth-state.json
 /frontend/test-results/
+
+/artifacts/demo-0.2/

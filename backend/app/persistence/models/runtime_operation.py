@@ -37,6 +37,8 @@ class RuntimeOperation(Base):
     task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
     generation: Mapped[int]
     lease_owner: Mapped[str] = mapped_column(String(64))
+    started_by: Mapped[str | None] = mapped_column(String(128))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     authorizer_id: Mapped[str] = mapped_column(String(128))
     device_id: Mapped[str] = mapped_column(String(128))
     capability: Mapped[str] = mapped_column(String(40))

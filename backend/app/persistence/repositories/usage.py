@@ -19,10 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.persistence.enums import ReservationStatus
 from app.persistence.exceptions import new_id, validate_id
+from app.persistence.models.agent import Agent
 from app.persistence.models.business import Business
 from app.persistence.models.usage import BudgetReservation, UsageReconciliation, UsageRecord
 from app.persistence.repositories.base import quantize_money
 from app.persistence.repositories.concrete import ProjectRepository
+from app.persistence.repositories.spend import quantize_spend
 
 _PENDING = (ReservationStatus.ACTIVE.value, ReservationStatus.AMBIGUOUS.value)
 
@@ -54,7 +56,9 @@ class UsageRepository:
         payload["id"] = raw_id if raw_id is not None else new_id()
         validate_id(payload["id"])
         if payload.get("cost_amount") is not None:
-            payload["cost_amount"] = quantize_money(payload["cost_amount"])
+            payload["cost_amount"] = quantize_money(
+                payload["cost_amount"], quantum=Decimal("1e-12")
+            )
         payload["business_id"] = business_id
         payload.setdefault("occurred_at", datetime.now(UTC))
         record = UsageRecord(**payload)
@@ -163,7 +167,7 @@ class UsageRepository:
         if task_id is not None:
             stmt = stmt.where(UsageRecord.task_id == task_id)
         rows = (await session.execute(stmt)).all()
-        return {str(status): (quantize_money(total), int(count)) for status, total, count in rows}
+        return {str(status): (quantize_spend(total), int(count)) for status, total, count in rows}
 
     async def totals_by_call_kind(
         self,
@@ -196,7 +200,7 @@ class UsageRepository:
         rows = (await session.execute(stmt)).all()
         out: dict[str, dict[str, tuple[Decimal, int]]] = {}
         for kind, status, total, count in rows:
-            out.setdefault(str(kind), {})[str(status)] = (quantize_money(total), int(count))
+            out.setdefault(str(kind), {})[str(status)] = (quantize_spend(total), int(count))
         return out
 
     async def taskless_confirmed_total(
@@ -214,7 +218,7 @@ class UsageRepository:
             UsageRecord.usage_status == "confirmed",
         )
         total = (await session.execute(stmt)).scalar_one()
-        return quantize_money(total)
+        return quantize_spend(total)
 
     async def taskless_estimated_total(
         self, session: AsyncSession, business_id: str, project_id: str
@@ -231,7 +235,7 @@ class UsageRepository:
             UsageRecord.usage_status == "estimated",
         )
         total = (await session.execute(stmt)).scalar_one()
-        return quantize_money(total)
+        return quantize_spend(total)
 
     async def estimated_total(
         self, session: AsyncSession, business_id: str, project_id: str
@@ -248,7 +252,7 @@ class UsageRepository:
             UsageRecord.usage_status == "estimated",
         )
         total = (await session.execute(stmt)).scalar_one()
-        return quantize_money(total)
+        return quantize_spend(total)
 
     async def unknown_consumed_reservation_total(
         self,
@@ -278,7 +282,7 @@ class UsageRepository:
         if project_id is not None:
             stmt = stmt.where(BudgetReservation.project_id == project_id)
         total = (await session.execute(stmt)).scalar_one()
-        return quantize_money(total)
+        return quantize_spend(total)
 
     async def confirmed_cost_for_task(
         self, session: AsyncSession, business_id: str, task_id: str
@@ -289,7 +293,7 @@ class UsageRepository:
             UsageRecord.usage_status == "confirmed",
         )
         total = (await session.execute(stmt)).scalar_one()
-        return quantize_money(total)
+        return quantize_spend(total)
 
     async def business_usage_totals(
         self, session: AsyncSession, business_id: str
@@ -311,7 +315,7 @@ class UsageRepository:
             .group_by(UsageRecord.usage_status)
         )
         rows = (await session.execute(stmt)).all()
-        totals = {str(status): quantize_money(total) for status, total in rows}
+        totals = {str(status): quantize_spend(total) for status, total in rows}
         return totals.get("confirmed", Decimal("0")), totals.get("estimated", Decimal("0"))
 
 
@@ -337,7 +341,8 @@ class BudgetReservationRepository:
             reservation_id = ids[0]
         safe_codes = {
             "provider_error", "provider_timeout", "rate_limited", "provider_auth_error",
-            "bad_response", "configuration_error",
+            "bad_response", "configuration_error", "missing_deliverable", "validation_failed",
+            "workspace_operation_blocked", "workspace_outcome_unknown",
         }
         safe_failure = failure_code if end == "failed" and failure_code in safe_codes else None
         result = await session.execute(
@@ -745,6 +750,30 @@ class BudgetReservationRepository:
         committed = (await session.execute(select(exposure))).scalar_one()
         return committed + amount <= budget
 
+    async def agent_exposure(
+        self, session: AsyncSession, business_id: str, agent_id: str
+    ) -> tuple[Decimal, Decimal, Decimal]:
+        """Read the agent ledger and unsettled exposure in one settlement snapshot."""
+        ledger = select(func.coalesce(func.sum(UsageRecord.cost_amount), 0)).where(
+            UsageRecord.business_id == business_id, UsageRecord.agent_id == agent_id,
+        )
+        holds = select(func.coalesce(func.sum(BudgetReservation.amount), 0)).where(
+            BudgetReservation.business_id == business_id, BudgetReservation.agent_id == agent_id,
+        )
+        unknown_usage = select(UsageRecord.id).where(
+            UsageRecord.business_id == business_id, UsageRecord.usage_status == "unknown",
+        )
+        exposure = holds.where(or_(
+            BudgetReservation.status.in_(_PENDING),
+            (BudgetReservation.status == "consumed")
+            & BudgetReservation.usage_record_id.in_(unknown_usage),
+        ))
+        return tuple((await session.execute(select(
+            ledger.where(UsageRecord.usage_status == "confirmed").scalar_subquery(),
+            ledger.where(UsageRecord.usage_status == "estimated").scalar_subquery(),
+            exposure.scalar_subquery(),
+        ))).one())
+
     async def reserve(
         self,
         session: AsyncSession,
@@ -752,6 +781,7 @@ class BudgetReservationRepository:
         *,
         project_id: str,
         task_id: str | None = None,
+        agent: Agent | None = None,
         attempt: int = 0,
         attempt_key: str,
         amount: Decimal,
@@ -783,6 +813,15 @@ class BudgetReservationRepository:
             return None
         if not await self._fits_business_budget(session, business, amount):
             return None
+        if agent is not None:
+            if agent.business_id != business_id or task_id is None:
+                raise ValueError("Agent reservation must match the task business scope.")
+            if agent.ai_budget is not None and (
+                mode != "guaranteed"
+                or sum(await self.agent_exposure(session, business_id, agent.id), Decimal(0))
+                + amount > agent.ai_budget
+            ):
+                return None
         await self._supersede_attempt(session, business_id, attempt_key)
         budget = project.ai_budget if project.ai_budget is not None else Decimal("0")
         if budget > 0:
@@ -805,6 +844,7 @@ class BudgetReservationRepository:
             business_id=business_id,
             project_id=project_id,
             task_id=task_id,
+            agent_id=agent.id if agent is not None else None,
             attempt=attempt,
             attempt_key=attempt_key,
             run_seq=run_seq,
@@ -1039,7 +1079,7 @@ class UsageReconciliationRepository:
         payload["id"] = raw_id if raw_id is not None else new_id()
         validate_id(payload["id"])
         if payload.get("amount") is not None:
-            payload["amount"] = quantize_money(payload["amount"])
+            payload["amount"] = quantize_money(payload["amount"], quantum=Decimal("1e-12"))
         payload["business_id"] = business_id
         row = UsageReconciliation(**payload)
         session.add(row)

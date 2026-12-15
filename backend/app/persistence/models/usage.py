@@ -21,7 +21,8 @@ Two cooperating tables:
   row and the acting owner. It never stores inferred/fabricated usage: token
   counts default to zero when the operator does not know them.
 
-Money is NUMERIC(12,2). Contract literals are VARCHAR + CHECK, matching the
+Charges retain twelve decimal places. Reservations use cents.
+Contract literals are VARCHAR + CHECK, matching the
 rest of the schema (no native ENUM).
 """
 
@@ -40,6 +41,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.base import ID_LEN, Base, BusinessScopedMixin, IdMixin, TimestampMixin
@@ -102,7 +104,8 @@ class UsageRecord(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cached_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reasoning_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    cost_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    generations: Mapped[list[dict] | None] = mapped_column(JSONB)
+    cost_amount: Mapped[Decimal | None] = mapped_column(Numeric(22, 12), nullable=True)
     currency: Mapped[str] = mapped_column(String(8), default="USD")
     cost_source: Mapped[str] = mapped_column(String(16), default=UsageCostSource.UNKNOWN.value)
     usage_status: Mapped[str] = mapped_column(String(16), default=UsageStatus.UNKNOWN.value)
@@ -127,6 +130,7 @@ class BudgetReservation(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
         Index("ix_budget_reservations_business_project", "business_id", "project_id"),
         Index("ix_budget_reservations_attempt", "business_id", "attempt_key"),
         Index("ix_budget_reservations_business_task", "business_id", "task_id"),
+        Index("ix_budget_reservations_business_agent", "business_id", "agent_id"),
     )
 
     business_id: Mapped[str] = mapped_column(
@@ -138,6 +142,8 @@ class BudgetReservation(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     task_id: Mapped[str | None] = mapped_column(
         String(ID_LEN), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True
     )
+    # Snapshot the executing agent even if the task is later reassigned.
+    agent_id: Mapped[str | None] = mapped_column(String(ID_LEN))
     attempt: Mapped[int] = mapped_column(Integer, default=0)
     attempt_key: Mapped[str] = mapped_column(String(200), index=True)
     run_seq: Mapped[int] = mapped_column(Integer, default=1)
@@ -232,7 +238,7 @@ class UsageReconciliation(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     outcome: Mapped[str] = mapped_column(
         String(16), default=UsageReconciliationOutcome.CHARGED.value
     )
-    amount: Mapped[Decimal] = mapped_column(MONEY)
+    amount: Mapped[Decimal] = mapped_column(Numeric(22, 12))
     currency: Mapped[str] = mapped_column(String(8), default="USD")
     cost_source: Mapped[str] = mapped_column(String(16), default=UsageCostSource.PROVIDER.value)
     provider: Mapped[str] = mapped_column(String(64))

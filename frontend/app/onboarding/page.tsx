@@ -1,15 +1,39 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight, Cpu } from "lucide-react";
 import { goalHref } from "@/lib/intake-goal";
+import { runtimeMode } from "@/lib/runtime-config";
+import { useSession } from "@/lib/store/auth";
+import { Card } from "@/components/system/ui";
+import { buttonClass } from "@/components/system/controls";
 
 const steps = ["What are you building?", "Business details", "Location", "Goals", "Connect tools", "Import knowledge", "Build your AI team"];
 
 export default function OnboardingPage() {
   const [goal, setGoal] = useState("I want to launch a fitness studio in Krakow.");
+  const { status, currentBusinessId, refresh } = useSession();
+  useEffect(() => {
+    if (runtimeMode === "live" && status === "unknown") void refresh();
+  }, [refresh, status]);
+
+  if (runtimeMode === "live") {
+    const signedIn = status === "authenticated";
+    return <main className="mx-auto flex min-h-dvh max-w-2xl items-center p-4 sm:p-8">
+      <Card className="w-full space-y-4 p-6 sm:p-8">
+        <p className="text-label font-semibold text-brand">FLUXUS · LIVE</p>
+        <h1 className="text-heading-lg font-semibold">Set up your AI workspace</h1>
+        <p className="text-body-sm text-fg-muted">
+          Create a business, choose a provider and add your first agent. Fluxus tracks these steps in your workspace.
+        </p>
+        <Link className={buttonClass()} href={signedIn ? currentBusinessId ? "/" : "/settings#businesses" : "/login"}>
+          {signedIn ? currentBusinessId ? "Open workspace checklist" : "Create a business" : "Sign in to continue"}
+        </Link>
+      </Card>
+    </main>;
+  }
 
   return (
     <div className="flex min-h-screen bg-mist-50 dark:bg-night-950">

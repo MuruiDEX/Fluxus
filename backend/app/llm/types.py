@@ -80,6 +80,9 @@ class LlmResponse(BaseModel):
 class LlmChunk(BaseModel):
     delta: str = ""
     done: bool = False
+    usage: LlmUsage = Field(default_factory=LlmUsage)
+    provider_request_id: str | None = None
+    attempts: int = 1
 
 
 class LlmError(Exception):
@@ -137,6 +140,8 @@ class ProviderAuthError(LlmError):
 
 
 class BadResponseError(LlmError):
+    truncated: bool = False
+    receipt: LlmResponse | None = None
     code = "bad_response"
 
 

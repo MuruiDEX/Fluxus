@@ -91,6 +91,8 @@ async def _view(
     run = rows[0][0]
     controls = role == "owner" or run.authorizing_user_id == actor_id
     allowed = list(_TRANSITIONS.get(run.state, {})) if controls else []
+    if controls and run.state == RunState.COMPLETED and run.reason_code == "continuation_ready":
+        allowed.append("start")
     retry_target = None
     task_id = run.retry_task_id or run.blocker_id
     if controls and run.state in _RETRY_STATES and task_id is not None:
@@ -132,6 +134,9 @@ async def _view(
 
 
 async def _validate_plan(session: AsyncSession, business_id: str, project_id: str) -> None:
+    project = await ProjectRepository().get(session, business_id, project_id)
+    if project is not None and project.archived:
+        raise _conflict("project_archived", "Restore the archived project before starting.")
     brief = await BriefRepository().get_for_project(session, business_id, project_id)
     if brief is None or brief.status != "planned":
         raise _conflict("run_plan_required", "A planned brief is required.")
@@ -205,7 +210,22 @@ async def _command(
         previous_actor = run.authorizing_user_id if run is not None else None
         previous_state = run.state if run is not None else "idle"
         if action == "start":
-            if run is not None:
+            if (
+                run is not None
+                and run.state == RunState.COMPLETED
+                and run.reason_code == "continuation_ready"
+            ):
+                if role != "owner" and previous_actor != actor_id:
+                    raise HTTPException(403, detail="Run authorizer or business owner required.")
+                if command.expected_version != run.version:
+                    raise _conflict(
+                        "run_version_conflict", "The run has changed. Refresh and retry."
+                    )
+                await _validate_plan(session, business_id, project_id)
+                run.state = RunState.RUNNING
+                run.version += 1
+                run.authorizing_user_id = actor_id
+            elif run is not None:
                 if (
                     command.expected_version == 0
                     and run.version == 1
@@ -213,18 +233,19 @@ async def _command(
                 ):
                     return await _view(session, business_id, project_id, actor_id, role, contract)
                 raise _conflict("run_conflict", "This project already has a run.")
-            if command.expected_version != 0:
-                raise _conflict("run_version_conflict", "The idle project has version 0.")
-            await _validate_plan(session, business_id, project_id)
-            run = ProjectRun(
-                id=new_id(),
-                business_id=business_id,
-                project_id=project_id,
-                authorizing_user_id=actor_id,
-                state=RunState.RUNNING,
-                version=1,
-            )
-            session.add(run)
+            else:
+                if command.expected_version != 0:
+                    raise _conflict("run_version_conflict", "The idle project has version 0.")
+                await _validate_plan(session, business_id, project_id)
+                run = ProjectRun(
+                    id=new_id(),
+                    business_id=business_id,
+                    project_id=project_id,
+                    authorizing_user_id=actor_id,
+                    state=RunState.RUNNING,
+                    version=1,
+                )
+                session.add(run)
         else:
             if run is None:
                 raise _conflict("run_conflict", "Start the project before controlling its run.")

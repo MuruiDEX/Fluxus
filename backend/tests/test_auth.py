@@ -11,6 +11,7 @@ from app.core.passwords import hash_password, needs_rehash, verify_password
 from app.core.rate_limit import LoginThrottle
 from app.main import create_app
 from app.persistence.engine import session_factory
+from app.persistence.models.business import Business
 from tests.factories import BIZ, make_business
 
 
@@ -237,11 +238,21 @@ async def test_account_self_service_survives_app_restart(session, test_engine):
         assert profile_save.json()["displayName"] == "Avery"
         business_ids = []
         for name in ("Northstar Studio", "Northstar Labs"):
-            business = await current.post(create, headers=headers, json={"name": name})
+            business = await current.post(create, headers=headers, json={
+                "name": name, "industry": "Research", "context": f"Focus on {name}.",
+            })
             assert business.status_code == 201, business.text
             business_ids.append(business.json()["id"])
+            assert business.json()["industry"] == "Research"
+            assert business.json()["context"] is None
             assert (await foreign.get(f"{create}/{business_ids[-1]}")).status_code == 404
         assert len(set(business_ids)) == 2
+        updated = await current.patch(f"{create}/{business_ids[1]}", headers=headers, json={
+            "name": "Northstar Research", "context": "Compare regional demand.",
+        })
+        assert updated.status_code == 200
+        read_profile = await current.get(f"{create}/{business_ids[1]}")
+        assert read_profile.json()["context"] == "Compare regional demand."
         assert (await current.patch(f"{create}/{business_ids[0]}", headers=headers,
                                     json={"aiBudget": "10.00"})).status_code == 200
         assert (await current.post(revoke, headers=headers)).json()["revoked"] == 1
@@ -253,6 +264,9 @@ async def test_account_self_service_survives_app_restart(session, test_engine):
             identity = (await restarted.get("/api/v1/auth/me")).json()
             assert identity["user"]["displayName"] == "Avery"
             assert set(identity["businesses"]) == set(business_ids)
+        async with session_factory(test_engine)() as restarted_db:
+            stored = await restarted_db.get(Business, business_ids[1])
+            assert stored.planning_context == "Compare regional demand."
 
 
 async def test_verified_registration_and_recovery(session, test_engine, tmp_path):

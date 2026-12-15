@@ -1,19 +1,35 @@
-:root { color-scheme: dark; font: 15px system-ui, sans-serif; background: #0b1326; color: #edf3ff; }
+:root {
+  color-scheme: dark;
+  font: 14px/1.55 "Segoe UI", system-ui, sans-serif;
+  --canvas: #0b1326;
+  --surface: #121e35;
+  --line: #304363;
+  --brand: #7dcaff;
+  --text: #edf3ff;
+  --muted: #bad0ee;
+  background: var(--canvas);
+  color: var(--text);
+}
 body { margin: 0; }
-main { margin: auto; max-width: 58rem; padding: 1.6rem; }
+main { margin: auto; max-width: 58rem; padding: clamp(1rem, 4vw, 2rem); }
 h1, h2, p { margin: 0 0 .85rem; }
-h1 { font-size: 1.55rem; }
-h2 { font-size: 1.05rem; }
-p { color: #bad0ee; }
+h1 { font-size: 1.75rem; letter-spacing: -.025em; }
+h2 { font-size: 1.125rem; letter-spacing: -.015em; }
+p { color: var(--muted); }
 .workspace-root { overflow-wrap: anywhere; }
-.controls, .workspace { border: 1px solid #304363; border-radius: 12px; padding: 1rem; margin: 1rem 0; background: #121e35; }
+.controls, .workspace { border: 1px solid var(--line); border-radius: 14px; padding: clamp(.875rem, 3vw, 1.25rem); margin: 1rem 0; background: var(--surface); }
 .controls:not([hidden]), form, .header { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
 label { display: grid; gap: .3rem; }
 button, input, select { border-radius: 6px; font: inherit; color: inherit; padding: .48rem .65rem; background: #1c2c4b; border: 1px solid #48618e; }
 select { max-width: 17rem; }
 button:enabled { cursor: pointer; }
+button:enabled:hover { border-color: var(--brand); }
+#runtimeConnect:enabled, #openProjectFolder:enabled { color: var(--brand); }
+button, input, select { max-width: 100%; }
+#runtimeHistory { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+#runtimeHistory li { border-bottom: 1px solid var(--line); padding-block: .4rem; }
 button:disabled { opacity: .55; }
-:focus-visible { outline: 2px solid #7dcaff; outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 #up, #files, #preview, #trash { margin-top: .75rem; }
 #files { padding-left: 0; list-style: none; display: grid; gap: .3rem; }
 #files button { text-align: left; width: 100%; overflow-wrap: anywhere; }

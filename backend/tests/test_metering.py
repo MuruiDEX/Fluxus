@@ -1228,3 +1228,33 @@ async def test_old_teamlead_lock_order_would_deadlock(
     error = errors[0]
     assert isinstance(error, DBAPIError)
     assert getattr(error.orig, "sqlstate", None) == "40P01"
+
+
+async def test_disconnect_cancels_stream_and_retains_ambiguous_hold(session, test_engine):
+    from app.api.v1.conversations import _turn_events
+    from app.llm.types import LlmChunk
+
+    closed = asyncio.Event()
+
+    class Paused(MockProvider):
+        async def stream(self, request):
+            try:
+                yield LlmChunk(delta="started")
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+    await make_world(session)
+    await session.commit()
+    meter = _meter(session_factory(test_engine), call_kind="conversation")
+
+    async def answer(emit):
+        return await meter.complete(Paused(), _request(), generation=0, on_delta=emit)
+
+    events = _turn_events(answer)
+    assert "started" in await asyncio.wait_for(anext(events), 5)
+    await events.aclose()
+    assert closed.is_set()
+    usages, holds = await _rows(session)
+    assert not usages
+    assert [(h.status, h.reason) for h in holds] == [("ambiguous", "cancelled")]

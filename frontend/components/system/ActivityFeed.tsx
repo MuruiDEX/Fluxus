@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/cn";
+import { activityText } from "@/lib/activity-text";
 import type { ActivityEvent } from "@/lib/domain/types";
 
 /**
@@ -38,7 +39,7 @@ export function ActivityFeed({ events }: { events: ActivityEvent[] }) {
               <span className="font-semibold">{e.agentName}</span>
               <span className="text-ink-400"> · {e.at}</span>
             </p>
-            <p className="leading-5 text-ink-700 dark:text-slate-300">{e.text}</p>
+            <p className="leading-5 text-ink-700 dark:text-slate-300">{activityText(e.text)}</p>
           </div>
         </div>
       ))}

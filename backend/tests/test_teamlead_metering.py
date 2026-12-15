@@ -7,6 +7,7 @@ enter project spend; finalization reserves against the project and is
 budget-enforced.
 """
 
+import asyncio
 from decimal import Decimal
 
 import httpx
@@ -25,6 +26,63 @@ from tests.factories import BIZ
 from tests.test_briefs import _authed, _mocked
 from tests.test_finalize import _final_text, _final_url, _settle
 from tests.test_planning import _make_plannable, _plan_url
+
+
+@pytest.mark.parametrize("match", [True, False])
+async def test_cancelled_generation_reconciliation(session, match):
+    from sqlalchemy import select
+
+    from app.core.config import Settings
+    from app.llm.adapters.openai_compat import OpenAICompatProvider
+    from app.llm.types import LlmMessage, LlmRequest
+    from app.persistence.engine import session_factory
+    from app.persistence.models.usage import BudgetReservation
+    from app.usage.metering import TeamLeadMeter
+    from tests.factories import make_world
+
+    await make_world(session)
+    await session.commit()
+    calls = []
+
+    def transport(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"},
+                text='data: {"id":"gen-123-test","choices":[{"delta":{"content":"a"}}]}\n\n',
+            )
+        assert request.url.params["id"] == "gen-123-test"
+        return httpx.Response(200, json={"data": {
+            "id": "gen-123-test" if match else "gen-wrong",
+            "native_tokens_prompt": 10, "native_tokens_completion": 2,
+            "total_cost": 0.000000123, "cancelled": True, "model": "m",
+        }})
+
+    provider = OpenAICompatProvider(
+        api_key="synthetic", base_url="https://openrouter.ai/api/v1",
+        default_model="m", transport=httpx.MockTransport(transport), openrouter_max_price={},
+    )
+    provider.name = "openrouter"
+    meter = TeamLeadMeter(
+        session_factory(session.bind), Settings(), business_id=BIZ,
+        brief_id="cancel-test", call_kind="conversation",
+    )
+
+    def stop(_):
+        raise asyncio.CancelledError
+
+    request = LlmRequest(model="m", messages=[LlmMessage(role="user", content="test")])
+    with pytest.raises(asyncio.CancelledError):
+        await meter.complete(provider, request, generation=1, on_delta=stop)
+    assert calls == ["POST", "GET"]
+    hold = await session.scalar(select(BudgetReservation).filter_by(business_id=BIZ))
+    assert hold.status == ("consumed" if match else "ambiguous")
+    rows = await _usage.list_for_business(session, BIZ)
+    assert len(rows) == int(match)
+    if match:
+        assert rows[0].cost_amount == Decimal("0.000000123")
+        assert rows[0].provider_request_id == "gen-123-test"
+
 
 _usage = UsageRepository()
 _reservations = BudgetReservationRepository()
@@ -102,8 +160,10 @@ async def test_all_teamlead_paths_are_metered_with_call_kind(
     bsummary = business_usage.json()["summary"]
     assert set(bsummary["byCallKind"]) == set(by_kind)
     for kind, item in bsummary["byCallKind"].items():
-        assert item["confirmedCost"] == str(by_kind[kind].cost_amount)
-    assert bsummary["confirmedCost"] == str(sum((row.cost_amount or Decimal("0")) for row in rows))
+        assert item["confirmedCost"] == "0.10"
+        assert Decimal(item["confirmedCost"]) == by_kind[kind].cost_amount
+    assert bsummary["confirmedCost"] == "0.40"
+    assert Decimal(bsummary["confirmedCost"]) == sum(row.cost_amount for row in rows)
 
 
 async def test_finalize_is_budget_enforced_and_refused_before_send(

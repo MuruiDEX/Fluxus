@@ -27,7 +27,7 @@ from app.api.v1.schemas import (
     TaskListResponse,
 )
 from app.core.auth import check_client_contract
-from app.core.identity import require_business
+from app.core.identity import Identity, require_business
 from app.persistence.enums import BrainCategory, BrainSourceType
 from app.persistence.repositories.concrete import (
     ActivityRepository,
@@ -66,12 +66,15 @@ def _at_iso(value: datetime | None) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _business_response(business, contract: str) -> BusinessResponse:
+def _business_response(
+    business, contract: str, *, include_context: bool = False
+) -> BusinessResponse:
     return BusinessResponse(
         id=business.id,
         name=business.name,
         tagline=business.tagline,
         industry=business.industry,
+        context=business.planning_context if include_context else None,
         location=business.location,
         ownerName=business.owner_name,
         healthScore=business.health_score,
@@ -92,6 +95,7 @@ def _project_response(project, contract: str) -> ProjectResponse:
         goal=project.goal,
         status=project.status,
         progress=project.progress,
+        archived=project.archived,
         budget=project.budget,
         aiBudget=project.ai_budget,
         aiSpent=project.ai_spent,
@@ -178,7 +182,9 @@ def _brain_response(
     )
 
 
-async def _brain_responses(session, business_id: str, rows: list, contract: str) -> list[BrainResponse]:
+async def _brain_responses(
+    session, business_id: str, rows: list, contract: str
+) -> list[BrainResponse]:
     project_ids = {
         row.source_project_id
         for row in rows
@@ -201,14 +207,21 @@ async def _require_project(session, business_id: str, project_id: str):
     response_model=BusinessResponse,
     dependencies=_GUARD,
 )
-async def read_business(business_id: str, request: Request):
+async def read_business(
+    business_id: str, request: Request,
+    identity: Identity = Depends(require_business),  # noqa: B008
+):
     settings = _settings(request)
     factory = _factory(request)
     async with factory() as session:
         business = await _businesses.get(session, business_id, business_id)
         if business is None:
             raise HTTPException(status_code=404, detail="Business not found in scope.")
-        return _business_response(business, settings.contract_version)
+        return _business_response(
+            business,
+            settings.contract_version,
+            include_context=business_id in identity.owner_business_ids,
+        )
 
 
 @router.get(

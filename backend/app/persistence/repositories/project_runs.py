@@ -10,6 +10,7 @@ from app.core.logging import get_logger
 from app.persistence.models.brief import Brief
 from app.persistence.models.integration import IntegrationAction
 from app.persistence.models.project_run import ProjectRun, RunExtraSlot, RunState
+from app.persistence.models.runtime_operation import RuntimeOperation
 from app.persistence.models.task import Task
 from app.persistence.models.usage import BudgetReservation, UsageRecord
 
@@ -149,6 +150,15 @@ async def retry_blocker(
             )
         )
     ).all()
+    writes = select(RuntimeOperation.id).where(
+        RuntimeOperation.business_id == run.business_id,
+        RuntimeOperation.project_id == run.project_id,
+        RuntimeOperation.task_id == task.id,
+        RuntimeOperation.capability.in_(("workspace.create", "workspace.edit")),
+        RuntimeOperation.status.in_(("running", "unknown", "succeeded")),
+    )
+    if await session.scalar(select(writes.exists())):
+        return "retry_external_action"
     if max(task.attempts, len(rows)) >= max_attempts:
         return "retry_attempts_exhausted"
     expected = run.active_task_generation if run.active_task_id else task.execution_generation

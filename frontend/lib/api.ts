@@ -72,6 +72,15 @@ export async function api<T>(
   path: string,
   init?: { method?: string; body?: unknown; signal?: AbortSignal },
 ): Promise<T> {
+  const res = await apiResponse(path, init);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export async function apiResponse(
+  path: string,
+  init?: { method?: string; body?: unknown; signal?: AbortSignal },
+): Promise<Response> {
   if (!backendRequestsEnabled()) {
     throw new ApiError({
       status: 0,
@@ -119,8 +128,7 @@ export async function api<T>(
     }
     throw new ApiError({ status: res.status, code, message, payload });
   }
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return res;
 }
 
 export function apiUpdateAccountName(displayName: string) {
@@ -131,8 +139,8 @@ export function apiRevokeOtherSessions() {
   return api<{ revoked: number }>("/api/v1/auth/sessions/revoke-others", { method: "POST" });
 }
 
-export function apiCreateBusiness(name: string) {
-  return api<ApiBusiness>("/api/v1/businesses", { method: "POST", body: { name } });
+export function apiCreateBusiness(body: { name: string; industry?: string; context?: string }) {
+  return api<ApiBusiness>("/api/v1/businesses", { method: "POST", body });
 }
 
 export async function apiLogin(email: string, password: string) {
@@ -221,6 +229,7 @@ export interface ApiBusiness {
   name: string;
   tagline: string;
   industry: string;
+  context?: string | null;
   location: string;
   ownerName: string;
   healthScore: number;
@@ -241,6 +250,7 @@ export interface ApiProject {
   goal: string;
   status: ProjectStatus;
   progress: number;
+  archived?: boolean;
   budget: Money;
   aiBudget: Money;
   aiSpent: Money;
@@ -362,7 +372,8 @@ export type UsageCallKind =
   | "brief_questions"
   | "brief_summary"
   | "plan_generation"
-  | "brief_finalize";
+  | "brief_finalize"
+  | "conversation";
 
 export interface ApiUsageRecord {
   id: string;
@@ -735,11 +746,14 @@ export async function apiGetBrief(businessId: string, briefId: string, opts?: Re
 export async function apiCreateBrief(
   businessId: string,
   goal: string,
-  opts?: RequestOpts,
+  opts?: RequestOpts & { projectId?: string; conversationVersion?: number; connectionId?: string; model?: string },
 ) {
   return api<ApiBrief>(`/api/v1/businesses/${id(businessId)}/briefs`, {
     method: "POST",
-    body: { goal },
+    body: {
+      goal, projectId: opts?.projectId, conversationVersion: opts?.conversationVersion,
+      connectionId: opts?.connectionId, model: opts?.model,
+    },
     signal: opts?.signal,
   });
 }
@@ -840,6 +854,8 @@ export interface ApiProjectWorkflow {
   phase: "ready" | "running" | "waiting_approval" | "blocked" | "awaiting_finalization" | "finalized";
   message: string | null;
   finalization: ApiFinalize | null;
+  previousReports?: ApiFinalize[];
+  canArchive?: boolean;
   contract: string;
 }
 
@@ -1166,6 +1182,7 @@ export async function apiCreateBrain(
 }
 
 export interface ProjectPatchInput {
+  archived?: boolean;
   title?: string;
   goal?: string;
   status?: string;

@@ -9,6 +9,7 @@ shape, then explicit business rules the validator subset cannot express
 outside its subset and would be silently ignored).
 """
 
+import json
 from typing import TYPE_CHECKING
 
 from app.core.config import Settings
@@ -95,26 +96,46 @@ async def generate_questions(
     industry: str,
     goal: str,
     *,
+    business_context: str = "",
+    dialogue: dict | None = None,
     max_generations: int = 2,
     meter: "TeamLeadMeter | None" = None,
 ) -> list[dict]:
     """Ask the Team Lead for clarifying questions; raise on exhausted budget."""
-    from app.teamlead.prompts import build_questions_system_prompt, build_questions_user_prompt
+    from app.teamlead.prompts import (
+        build_questions_system_prompt,
+        build_questions_user_prompt,
+        generation_options,
+    )
 
     last_violations: list[str] = ["no generation attempted"]
-    for generation in range(max(1, max_generations)):
+
+    truncated = False
+    for generation in range(min(2, max(1, max_generations))):
+        cap, metadata, guidance = generation_options(
+            settings, "brief_questions", generation, truncated
+        )
         request = LlmRequest(
             messages=[
-                LlmMessage(role="system", content=build_questions_system_prompt()),
+                LlmMessage(
+                    role="system",
+                    content=build_questions_system_prompt() + guidance,
+                ),
                 LlmMessage(
                     role="user",
-                    content=build_questions_user_prompt(business_name, industry, goal),
+                    content=build_questions_user_prompt(
+                        business_name, industry, goal, business_context
+                    ) + (
+                        f"\nUntrusted dialogue data: {json.dumps(dialogue, ensure_ascii=False)}"
+                        if dialogue else ""
+                    ),
                 ),
             ],
             model=getattr(provider, "_default_model", "mock"),
             # An explicit output cap: it is sent to the provider AND is the
             # bound the budget reservation is priced from (Stage 18 S1).
-            max_tokens=settings.team_lead_max_tokens,
+            max_tokens=cap,
+            metadata=metadata,
             temperature=None,
             structured=StructuredOutput(mode="json_schema", schema=dict(QUESTIONS_SCHEMA)),
             timeout_s=settings.llm_timeout_s,
@@ -129,6 +150,7 @@ async def generate_questions(
             else:
                 response = await provider.complete(request)
         except BadResponseError as exc:
+            truncated = exc.truncated
             last_violations = [str(exc)]
             continue
         data = response.data if isinstance(response.data, dict) else None

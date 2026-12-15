@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="explorer.css"><title>Local project files</title></head>
+<body>
+<header><strong>Project files</strong><button id="refresh">Refresh</button><button id="close">Close</button></header>
+<p id="status">Checking local access…</p>
+<div id="tree" aria-label="Local folders"></div>
+<div id="tools"><button id="folder">Open folder</button><button id="open" disabled>Open file</button>
+<button id="attach" disabled>Attach for analysis</button></div>
+<div id="notice" role="status"></div>
+<strong id="name">Choose a file</strong>
+<pre id="preview">Preview Markdown, TXT, JSON or CSV up to 128 KiB. No folder is uploaded.</pre>
+<footer>Attach one UTF-8 file up to 6,000 characters and 16 KiB. Read access and confirmation required.</footer>
+<script src="explorer.js"></script></body></html>

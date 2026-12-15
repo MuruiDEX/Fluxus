@@ -7,6 +7,7 @@ from app.api.v1 import (
     approvals,
     auth,
     briefs,
+    conversations,
     executions,
     health,
     integrations,
@@ -31,6 +32,7 @@ v1_router.include_router(integrations.router, tags=["integrations"])
 v1_router.include_router(agents.router, tags=["agents"])
 v1_router.include_router(approvals.router, tags=["approvals"])
 v1_router.include_router(briefs.router, tags=["briefs"])
+v1_router.include_router(conversations.router, tags=["conversations"])
 v1_router.include_router(executions.router, tags=["executions"])
 v1_router.include_router(tasks.router, tags=["tasks"])
 v1_router.include_router(recovery.router, tags=["recovery"])

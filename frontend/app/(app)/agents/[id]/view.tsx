@@ -9,6 +9,8 @@ import { useSession } from "@/lib/store/auth";
 import { isLiveContext, useLiveAgent, useLiveProjects, useLiveTasks } from "@/lib/store/live";
 import { useAgents, useProjects } from "@/lib/store/app";
 import type { Agent, Task } from "@/lib/domain/types";
+import { AgentModelSettings } from "@/components/system/ModelProviders";
+import { AgentProfileForm } from "@/components/system/AgentProfileForm";
 import { ResolvedCapabilities } from "@/components/system/ResolvedCapabilities";
 
 function AgentProfile({ agent, mine }: { agent: Agent; mine: Task[] }) {
@@ -192,6 +194,9 @@ function LiveAgentDetail({ businessId, agentId }: { businessId: string; agentId:
   return (
     <>
       <AgentProfile agent={agent} mine={mine} />
+      <AgentProfileForm key={`profile/${businessId}/${agentId}`} businessId={businessId} agent={agent}
+        onSaved={() => load(businessId, agentId)} />
+      <AgentModelSettings key={`${businessId}/${agentId}`} businessId={businessId} agentId={agentId} />
       <ResolvedCapabilities key={JSON.stringify([businessId, agentId])} businessId={businessId} agentId={agentId} />
       <Card className="mt-3 p-4">
         <p className="text-[13px] font-bold">Team status</p>

@@ -79,6 +79,8 @@ def validate_summary(data: object) -> list[str]:
     if violations:
         return violations
     assert isinstance(data, dict)
+    if data.keys() - SUMMARY_SCHEMA["properties"].keys():
+        violations.append("$: unexpected brief fields")
     for field in _SUMMARY_TEXT_FIELDS:
         value = data.get(field)
         if not isinstance(value, str) or not value.strip():
@@ -120,13 +122,25 @@ async def generate_summary(
     meter: "TeamLeadMeter | None" = None,
 ) -> dict:
     """Ask the Team Lead for a structured brief; raise on exhausted budget."""
-    from app.teamlead.prompts import build_summary_system_prompt, build_summary_user_prompt
+    from app.teamlead.prompts import (
+        build_summary_system_prompt,
+        build_summary_user_prompt,
+        generation_options,
+    )
 
     last_violations: list[str] = ["no generation attempted"]
-    for generation in range(max(1, max_generations)):
+
+    truncated = False
+    for generation in range(min(2, max(1, max_generations))):
+        cap, metadata, guidance = generation_options(
+            settings, "brief_summary", generation, truncated
+        )
         request = LlmRequest(
             messages=[
-                LlmMessage(role="system", content=build_summary_system_prompt()),
+                LlmMessage(
+                    role="system",
+                    content=build_summary_system_prompt() + guidance,
+                ),
                 LlmMessage(
                     role="user",
                     content=build_summary_user_prompt(goal, questions, answers),
@@ -135,9 +149,12 @@ async def generate_summary(
             model=getattr(provider, "_default_model", "mock"),
             # An explicit output cap: it is sent to the provider AND is the
             # bound the budget reservation is priced from (Stage 18 S1).
-            max_tokens=settings.team_lead_max_tokens,
+            max_tokens=cap,
+            metadata=metadata,
             temperature=None,
-            structured=StructuredOutput(mode="json_schema", schema=dict(SUMMARY_SCHEMA)),
+            structured=StructuredOutput(
+                mode="json_schema", schema=dict(SUMMARY_SCHEMA), strict=True
+            ),
             timeout_s=settings.llm_timeout_s,
         )
         # LlmError propagates to the caller (mapped at the API boundary),
@@ -150,6 +167,7 @@ async def generate_summary(
             else:
                 response = await provider.complete(request)
         except BadResponseError as exc:
+            truncated = exc.truncated
             last_violations = [str(exc)]
             continue
         data = response.data if isinstance(response.data, dict) else None

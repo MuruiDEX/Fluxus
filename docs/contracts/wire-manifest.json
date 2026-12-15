@@ -72,7 +72,17 @@
       "response": "AgentListResponse"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/agents",
+      "response": "AgentResponse"
+    },
+    {
       "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/agents/{agent_id}",
+      "response": "AgentResponse"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/businesses/{business_id}/agents/{agent_id}",
       "response": "AgentResponse"
     },
@@ -170,6 +180,16 @@
       "method": "POST",
       "path": "/api/v1/businesses/{business_id}/briefs/{brief_id}/plan",
       "response": "PlanResponse"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/conversation",
+      "response": "ConversationResponse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/businesses/{business_id}/conversation",
+      "response": "ConversationResponse"
     },
     {
       "method": "GET",
@@ -360,6 +380,11 @@
       "method": "POST",
       "path": "/api/v1/businesses/{business_id}/runtime/devices",
       "response": "DeviceView"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/businesses/{business_id}/runtime/devices/project-status/{project_id}",
+      "response": ""
     },
     {
       "method": "DELETE",
@@ -558,9 +583,22 @@
         "agentId": {
           "type": "string"
         },
+        "aiBudget": {
+          "default": null,
+          "nullable": true,
+          "type": "decimal-as-string"
+        },
+        "canEdit": {
+          "default": false,
+          "type": "boolean"
+        },
         "capabilities": {
           "default": [],
           "type": "array"
+        },
+        "confirmedAiCost": {
+          "default": "0",
+          "type": "decimal-as-string"
         },
         "contract": {
           "default": "v1",
@@ -569,9 +607,25 @@
         "enabled": {
           "type": "boolean"
         },
+        "estimatedAiCost": {
+          "default": "0",
+          "type": "decimal-as-string"
+        },
+        "knowledgeAccess": {
+          "default": false,
+          "type": "boolean"
+        },
         "maxLlmCalls": {
           "default": 1,
           "type": "integer"
+        },
+        "prerequisiteAccess": {
+          "default": false,
+          "type": "boolean"
+        },
+        "unsettledAiCost": {
+          "default": "0",
+          "type": "decimal-as-string"
         },
         "workspaceOptions": {
           "default": [],
@@ -633,6 +687,24 @@
         }
       },
       "required": []
+    },
+    "AgentProfileWrite": {
+      "properties": {
+        "instructions": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "role"
+      ]
     },
     "AgentResponse": {
       "properties": {
@@ -1169,6 +1241,14 @@
     },
     "BusinessCreate": {
       "properties": {
+        "context": {
+          "default": "",
+          "type": "string"
+        },
+        "industry": {
+          "default": "",
+          "type": "string"
+        },
         "name": {
           "type": "string"
         }
@@ -1213,9 +1293,50 @@
           "default": null,
           "nullable": true,
           "type": "boolean"
+        },
+        "context": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "industry": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
         }
       },
       "required": []
+    },
+    "BusinessProposal": {
+      "properties": {
+        "context": {
+          "type": "string"
+        },
+        "industry": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "team": {
+          "type": "array"
+        },
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "context",
+        "industry",
+        "name",
+        "team",
+        "workspace"
+      ]
     },
     "BusinessResponse": {
       "properties": {
@@ -1226,6 +1347,11 @@
         "allowUnpricedAi": {
           "default": false,
           "type": "boolean"
+        },
+        "context": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
         },
         "contract": {
           "default": "v1",
@@ -1547,6 +1673,56 @@
         "taskId"
       ]
     },
+    "ConversationMessage": {
+      "properties": {
+        "model": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "role": {
+          "type": "Literal"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ]
+    },
+    "ConversationResponse": {
+      "properties": {
+        "context": {
+          "default": "industry='' businessType='' importIntent='' brainIds=[] taskIds=[] agentIds=[] files=[]",
+          "type": "DialogueContext"
+        },
+        "contract": {
+          "default": "v1",
+          "type": "string"
+        },
+        "id": {
+          "default": null,
+          "nullable": true,
+          "type": "string"
+        },
+        "messages": {
+          "default": [],
+          "type": "array"
+        },
+        "proposal": {
+          "default": null,
+          "nullable": true,
+          "type": "BusinessProposal"
+        },
+        "version": {
+          "default": 0,
+          "type": "integer"
+        }
+      },
+      "required": []
+    },
     "DecisionResponse": {
       "properties": {
         "approvalId": {
@@ -1569,6 +1745,39 @@
         "approvalId",
         "outcome"
       ]
+    },
+    "DialogueContext": {
+      "properties": {
+        "agentIds": {
+          "default": [],
+          "type": "array"
+        },
+        "brainIds": {
+          "default": [],
+          "type": "array"
+        },
+        "businessType": {
+          "default": "",
+          "type": "string"
+        },
+        "files": {
+          "default": [],
+          "type": "array"
+        },
+        "importIntent": {
+          "default": "",
+          "type": "string"
+        },
+        "industry": {
+          "default": "",
+          "type": "string"
+        },
+        "taskIds": {
+          "default": [],
+          "type": "array"
+        }
+      },
+      "required": []
     },
     "ExecutionError": {
       "properties": {
@@ -2590,6 +2799,11 @@
           "nullable": true,
           "type": "boolean"
         },
+        "archived": {
+          "default": null,
+          "nullable": true,
+          "type": "boolean"
+        },
         "budget": {
           "default": null,
           "nullable": true,
@@ -2637,6 +2851,10 @@
           "type": "decimal-as-string"
         },
         "allowUnpricedAi": {
+          "default": false,
+          "type": "boolean"
+        },
+        "archived": {
           "default": false,
           "type": "boolean"
         },
@@ -2777,6 +2995,10 @@
           "nullable": true,
           "type": "string"
         },
+        "canArchive": {
+          "default": false,
+          "type": "boolean"
+        },
         "contract": {
           "default": "v1",
           "type": "string"
@@ -2794,6 +3016,10 @@
         "phase": {
           "default": "ready",
           "type": "Literal"
+        },
+        "previousReports": {
+          "default": [],
+          "type": "array"
         }
       },
       "required": []

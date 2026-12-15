@@ -42,6 +42,30 @@ def _activate_url(biz: str = BIZ, agent_id: str = "ag_1") -> str:
     return f"/api/v1/businesses/{biz}/agents/{agent_id}/activate"
 
 
+async def test_create_and_edit_agent_profile_without_granting_capabilities(session, api_client):
+    headers = await _authed(session, api_client)
+    base = f"/api/v1/businesses/{BIZ}/agents"
+    profile = {"name": "Aria", "role": "Analyst", "instructions": "Explain your assumptions."}
+    assert (await api_client.post(base, json=profile)).status_code == 403
+    foreign = await api_client.post(base.replace(BIZ, BIZ_OTHER), headers=headers, json=profile)
+    assert foreign.status_code == 404
+    saved = await api_client.post(base, headers=headers, json=profile)
+    assert saved.status_code == 201
+    agent = saved.json()
+    assert agent["responsibilities"] == ["Explain your assumptions."]
+    assert agent["tools"] == []
+    url = f"{base}/{agent['id']}"
+    invalid = await api_client.patch(
+        url, headers=headers, json={**profile, "tools": ["gmail.send"]}
+    )
+    assert invalid.status_code == 422
+    changed = await api_client.patch(url, headers=headers, json={**profile, "name": "Aria Rae"})
+    assert changed.status_code == 200
+    read = await api_client.get(url)
+    assert read.json()["name"] == "Aria Rae"
+    assert read.json()["tools"] == []
+
+
 def _disable_url(biz: str = BIZ, agent_id: str = "ag_1") -> str:
     return f"/api/v1/businesses/{biz}/agents/{agent_id}/disable"
 

@@ -17,10 +17,12 @@ accident.
 """
 
 import math
+import re
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 from app.core.config import Settings
+from app.execution.prompts import OutputCriteria, required_path
 from app.llm.base import LlmProvider
 from app.llm.types import BadResponseError, LlmMessage, LlmRequest, StructuredOutput
 from app.llm.validate import validate_against_schema
@@ -38,6 +40,7 @@ _TASK_FIELDS = {
     "title",
     "owner_agent_id",
     "summary",
+    "acceptance",
     "eta_minutes",
     "gate_at",
     "depends_on",
@@ -150,6 +153,13 @@ def _validate_tasks(tasks: list, violations: list[str]) -> None:
         owner = item.get("owner_agent_id")
         if not isinstance(owner, str) or not owner:
             violations.append(f"{path}.owner_agent_id: must be a non-empty string")
+        if "acceptance" in item:
+            try:
+                criteria = OutputCriteria.model_validate(item["acceptance"])
+                if criteria.review and not item.get("depends_on"):
+                    violations.append(f"{path}: review requires a prerequisite task")
+            except ValueError:
+                violations.append(f"{path}.acceptance: invalid output requirements")
         summary = item.get("summary")
         if "summary" in item and summary is not None and not isinstance(summary, str):
             violations.append(f"{path}.summary: must be a string")
@@ -269,6 +279,14 @@ def normalize_plan(data: dict) -> dict:
         }
         if isinstance(item.get("summary"), str):
             task["summary"] = item["summary"]
+        rules = OutputCriteria.model_validate(item.get("acceptance", {})).model_dump(
+            exclude_none=True, exclude_defaults=True
+        )
+        path = required_path(task["title"] + " " + task.get("summary", ""))
+        if path:
+            rules["artifact"] = path
+        if rules:
+            task["acceptance"] = rules
         if "eta_minutes" in item:
             task["eta_minutes"] = item["eta_minutes"]
         task["gate_at"] = item.get("gate_at", 100)
@@ -293,6 +311,24 @@ def normalize_plan(data: dict) -> dict:
     return {"project": project, "tasks": plan_tasks}
 
 
+def _explicit_limits(goal: str) -> dict[str, int]:
+    """Only exact instructions for a single named deliverable, never example amounts."""
+    limits = {}
+    for field, pattern in (
+        ("total_usd", r"\b(?:allocate exactly|распредели(?:ть)? ровно)\s+(\d{1,9})\s*USD\b"),
+        (
+            "max_chars",
+            r"(?:\bmaximum|\bмаксимум|\bне более|≤)\s*(\d{1,5})\s*(?:characters|символ\w*)\b",
+        ),
+    ):
+        values = {int(n) for n in re.findall(pattern, goal, re.I)}
+        if len(values) > 1:
+            raise BriefGenerationError([f"Conflicting owner limits for {field}."])
+        if values:
+            limits[field] = values.pop()
+    return limits
+
+
 async def generate_plan(
     provider: LlmProvider,
     settings: Settings,
@@ -304,13 +340,29 @@ async def generate_plan(
     meter: "TeamLeadMeter | None" = None,
 ) -> dict:
     """Ask the Team Lead for a work plan; raise on exhausted budget."""
-    from app.teamlead.prompts import build_plan_system_prompt, build_plan_user_prompt
+    from app.teamlead.prompts import (
+        build_plan_system_prompt,
+        build_plan_user_prompt,
+        generation_options,
+    )
 
     last_violations: list[str] = ["no generation attempted"]
-    for generation in range(max(1, max_generations)):
+    artifact = required_path(goal)
+    limits = _explicit_limits(goal) if artifact else {}
+    if limits:
+        summary = {**summary, "required_artifact_limits": {artifact: limits}}
+
+    truncated = False
+    for generation in range(min(2, max(1, max_generations))):
+        cap, metadata, guidance = generation_options(
+            settings, "plan_generation", generation, truncated
+        )
         request = LlmRequest(
             messages=[
-                LlmMessage(role="system", content=build_plan_system_prompt()),
+                LlmMessage(
+                    role="system",
+                    content=build_plan_system_prompt() + guidance,
+                ),
                 LlmMessage(
                     role="user",
                     content=build_plan_user_prompt(goal, summary, roster),
@@ -319,7 +371,8 @@ async def generate_plan(
             model=getattr(provider, "_default_model", "mock"),
             # An explicit output cap: it is sent to the provider AND is the
             # bound the budget reservation is priced from (Stage 18 S1).
-            max_tokens=settings.team_lead_max_tokens,
+            max_tokens=cap,
+            metadata=metadata,
             temperature=None,
             structured=StructuredOutput(mode="json_schema", schema=dict(PLAN_SCHEMA)),
             timeout_s=settings.llm_timeout_s,
@@ -334,6 +387,7 @@ async def generate_plan(
             else:
                 response = await provider.complete(request)
         except BadResponseError as exc:
+            truncated = exc.truncated
             last_violations = [str(exc)]
             continue
         data = response.data if isinstance(response.data, dict) else None
@@ -342,5 +396,18 @@ async def generate_plan(
             continue
         last_violations = validate_plan(data)
         if not last_violations:
-            return normalize_plan(data)
+            plan = normalize_plan(data)
+            if artifact:
+                producers = [
+                    t["acceptance"]
+                    for t in plan["tasks"]
+                    if t.get("acceptance", {}).get("artifact") == artifact
+                ]
+                if len(producers) != 1:
+                    last_violations = ["Expected one producing task for requested artifact"]
+                    continue
+                if any(producers[0].get(k) != v for k, v in limits.items()):
+                    last_violations = ["Plan must preserve explicit owner limits on the artifact"]
+                    continue
+            return plan
     raise BriefGenerationError(last_violations)

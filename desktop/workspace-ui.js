@@ -59,8 +59,13 @@ function clearPreview() {
 async function list() {
   clearPreview();
   panel.hidden = true;
+  get("initializeWorkspace").hidden = true;
   if (!project.value) return;
   const result = await call("list");
+  if (result.uninitialized) {
+    get("initializeWorkspace").hidden = false;
+    return;
+  }
   get("workspaceRoot").textContent = result.root;
   get("businessRoot").textContent = result.businessRoot;
   get("path").textContent = relative.length ? relative.join(" / ") : "Files";
@@ -78,7 +83,8 @@ async function list() {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = entry.directory ? `${entry.name}/` : `${entry.name} · ${entry.bytes} B`;
+    const type = entry.name.includes(".") ? entry.name.split(".").at(-1).toUpperCase() : "File";
+    button.textContent = entry.directory ? `${entry.name}/` : `${entry.name} · ${type} · ${entry.bytes} B`;
     button.onclick = () => perform(async () => {
       const itemPath = [...relative, entry.name];
       if (entry.directory) {
@@ -89,7 +95,7 @@ async function list() {
         selected = itemPath;
         get("renameName").value = entry.name;
         get("preview").hidden = false;
-        get("previewTitle").textContent = entry.name;
+        get("previewTitle").textContent = itemPath.join("/");
         snapshot = await call("preview", { relative: itemPath });
         get("previewText").textContent = snapshot.text || "Empty file.";
         get("edit").disabled = false;
@@ -139,25 +145,32 @@ function renderHistory(history) {
   }));
 }
 
-async function loadProjects() {
+async function loadProjects(selectedProject) {
   panel.hidden = true;
   relative = [];
   const result = business.value ? await call("projects") : { projects: [] };
   options(project, result.projects, "Select a project");
+  if (selectedProject && result.projects.some(item => item.id === selectedProject)) {
+    project.value = selectedProject;
+  }
   await list();
   await runtimeStatus();
 }
 
-function refresh() {
+function refresh(useRequestedScope = false) {
   return perform(async () => {
     panel.hidden = true;
     const result = await call("businesses");
     options(business, result.businesses, "Select a business");
-    await loadProjects();
+    const selection = useRequestedScope ? result.selection : null;
+    if (selection && result.businesses.some(item => item.id === selection.business)) {
+      business.value = selection.business;
+    }
+    await loadProjects(selection?.project);
   });
 }
 
-business.onchange = () => perform(loadProjects);
+business.onchange = () => perform(() => loadProjects());
 project.onchange = () => perform(async () => { relative = []; await list(); await runtimeStatus(); });
 for (const action of ["runtimeRegister", "runtimeRevoke"]) {
   get(action).onclick = () => perform(async () => { await call(action); await runtimeStatus(); });
@@ -175,6 +188,24 @@ get("runtimePermissions").onsubmit = event => {
   });
 };
 get("openProjectFolder").onclick = () => perform(() => call("openProjectFolder"));
+get("initializeManaged").onclick = () => perform(async () => {
+  await call("initialize");
+  await list();
+  await runtimeStatus();
+  feedback.textContent = "Managed folder ready. Agent file permissions are separate.";
+});
+get("selectManaged").onclick = () => perform(async () => {
+  const result = await call("selectManaged");
+  if (!result.canceled) feedback.textContent = "This project's managed folder is selected.";
+});
+get("openConversation").onclick = () => perform(() => call("openConversation"));
+get("importInput").onclick = () => perform(async () => {
+  const result = await call("importInput");
+  if (result.canceled) return;
+  relative = ["inputs"];
+  await list();
+  feedback.textContent = `Added locally as inputs/${result.name}. Reference this path in the project instructions.`;
+});
 function stopRuntime() {
   connectedScope = null;
   get("runtimeConnect").textContent = "Start project runtime";
@@ -275,4 +306,5 @@ get("trash").onclick = () => {
     feedback.textContent = result.canceled ? "Removal canceled." : "Moved to the Recycle Bin.";
   });
 };
-void refresh();
+window.workspace.onScopeChanged(() => void refresh(true));
+void refresh(true);

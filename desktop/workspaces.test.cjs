@@ -50,6 +50,16 @@ test("only accepts a profile below the configured local user-data folders", () =
   assert.equal(isWindowsUserProfile(path.join(root, "..", "shared"), [root]), false);
 });
 
+test("locates an existing managed project after restart without creating or adopting folders", async t => {
+  const { profile, service } = await fixture(t);
+  assert.equal(await service.locate(identity), null);
+  assert.deepEqual(await fs.readdir(profile), []);
+  const managed = await service.ensure(identity);
+  assert.equal(await createWorkspaces(profile).locate(identity), managed);
+  assert.equal(await service.locate({ ...identity, project: "different" }), null);
+  assert.equal(await service.locate({ ...identity, user: "different" }), null);
+});
+
 test("creates without overwriting, lists, previews and renames actual text files", async t => {
   const { profile, service } = await fixture(t);
   const root = await service.ensure(identity);

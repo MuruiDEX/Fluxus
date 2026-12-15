@@ -8,7 +8,7 @@ Rules enforced:
   construction; the task-linked and task-less terms are disjoint).
 - The project row is locked (SELECT … FOR NO KEY UPDATE) inside the caller's
   transaction, so concurrent writers serialize on the project, not on tasks.
-- Decimal / ROUND_HALF_UP / cent quantum — matches the frontend engine.
+- Decimal / ROUND_HALF_UP / twelve fractional digits for inference costs.
 - Stage-4 orchestration MUST call this after writing task costs and MUST NOT
   reimplement the aggregation.
 """
@@ -22,12 +22,12 @@ from app.persistence.models.task import Task
 from app.persistence.models.usage import UsageRecord
 from app.persistence.repositories.concrete import ProjectRepository
 
-CENT = Decimal("0.01")
+SPEND_UNIT = Decimal("1e-12")
 
 
 def quantize_spend(value: Decimal | float | str | None) -> Decimal:
     amount = Decimal(str(value)) if value is not None else Decimal("0")
-    return amount.quantize(CENT, rounding=ROUND_HALF_UP)
+    return amount.quantize(SPEND_UNIT, rounding=ROUND_HALF_UP)
 
 
 async def recalculate_task_cost(session: AsyncSession, business_id: str, task_id: str) -> Decimal:

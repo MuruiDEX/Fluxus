@@ -30,6 +30,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.base import ID_LEN, Base, BusinessScopedMixin, IdMixin, TimestampMixin
@@ -87,7 +88,8 @@ class Task(BusinessScopedMixin, IdMixin, TimestampMixin, Base):
     )
     status: Mapped[str] = mapped_column(String(32), default=TaskStatus.NOT_STARTED.value)
     progress: Mapped[int] = mapped_column(default=0)
-    cost_accrued: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    acceptance: Mapped[dict | None] = mapped_column(JSONB)
+    cost_accrued: Mapped[Decimal] = mapped_column(Numeric(22, 12), default=0)
     eta_minutes: Mapped[int] = mapped_column(Integer, default=0)
     summary: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
